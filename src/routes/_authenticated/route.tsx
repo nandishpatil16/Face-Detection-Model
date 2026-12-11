@@ -1,6 +1,6 @@
 import { createFileRoute, Outlet, redirect, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, Camera, Users, School, BarChart3, ScrollText, LogOut, ChevronDown, Shield, Download } from "lucide-react";
+import { LayoutDashboard, Camera, Users, School, BarChart3, ScrollText, LogOut, ChevronDown, Shield, Download, Settings, User, Palette, Bell } from "lucide-react";
 import { toast } from "sonner";
 import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
@@ -48,22 +48,31 @@ function Shell() {
     await supabase.auth.signOut();
     navigate({ to: "/auth", replace: true });
   }
+  const avatar = (size: string) => me?.avatarUrl
+    ? <img src={me.avatarUrl} alt="" referrerPolicy="no-referrer" className={`${size} shrink-0 rounded-full object-cover`} />
+    : <span className={`${size} grid shrink-0 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground`}>{me?.initials ?? "?"}</span>;
   const userMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-2">
-          <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
-            {me?.email?.[0]?.toUpperCase() ?? "?"}
-          </span>
-          <span className="hidden max-w-[160px] truncate text-sm sm:inline">{me?.email}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+        <Button variant="ghost" size="sm" className="gap-2 px-1.5 sm:px-2" aria-label="Account menu">
+          {avatar("h-7 w-7")}
+          <span className="hidden max-w-[160px] truncate text-sm sm:inline">{me?.name || me?.email}</span>
+          <ChevronDown className="hidden h-3.5 w-3.5 text-muted-foreground sm:block" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel className="font-normal">
-          <p className="truncate text-sm">{me?.email}</p>
-          <p className="text-xs text-muted-foreground">{me?.isAdmin ? "Administrator" : "Teacher"}</p>
+      <DropdownMenuContent align="end" className="w-64">
+        <DropdownMenuLabel className="flex items-center gap-3 py-2 font-normal">
+          {avatar("h-9 w-9")}
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium">{me?.name || me?.email}</span>
+            <span className="block truncate text-xs text-muted-foreground">{me?.name ? me.email : me?.isAdmin ? "Administrator" : "Teacher"}</span>
+          </span>
         </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem asChild><Link to="/settings" search={{ section: "profile" }}><User className="mr-2 h-4 w-4" />Profile</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild><Link to="/settings" search={{}}><Settings className="mr-2 h-4 w-4" />Settings</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild><Link to="/settings" search={{ section: "appearance" }}><Palette className="mr-2 h-4 w-4" />Appearance</Link></DropdownMenuItem>
+        <DropdownMenuItem asChild><Link to="/settings" search={{ section: "notifications" }}><Bell className="mr-2 h-4 w-4" />Notifications & SMS</Link></DropdownMenuItem>
         <DropdownMenuSeparator />
         {me?.isAdmin && <DropdownMenuItem asChild><Link to="/audit"><ScrollText className="mr-2 h-4 w-4" />Audit log</Link></DropdownMenuItem>}
         {(app.canPrompt || app.iosHint) && (
@@ -73,7 +82,7 @@ function Shell() {
         )}
         <DropdownMenuItem asChild><Link to="/privacy"><Shield className="mr-2 h-4 w-4" />Privacy policy</Link></DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={signOut}><LogOut className="mr-2 h-4 w-4" />Sign out</DropdownMenuItem>
+        <DropdownMenuItem onClick={signOut} className="text-destructive focus:text-destructive"><LogOut className="mr-2 h-4 w-4" />Sign out</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -100,6 +109,16 @@ function Shell() {
             </div>
           )}
         </nav>
+        <div className="border-t p-3">
+          <Link to="/settings" search={{}} className={linkCls} activeProps={activeCls}><Settings className="h-4 w-4" />Settings</Link>
+          <Link to="/settings" search={{ section: "profile" }} className="mt-2 flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-sidebar-accent">
+            {avatar("h-8 w-8")}
+            <span className="min-w-0 text-left">
+              <span className="block truncate text-sm font-medium">{me?.name || "Your profile"}</span>
+              <span className="block truncate text-xs text-muted-foreground">{me?.isAdmin ? "Administrator" : "Teacher"}</span>
+            </span>
+          </Link>
+        </div>
       </aside>
 
       <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 md:px-8">

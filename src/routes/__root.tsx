@@ -17,6 +17,7 @@ import { setupInstall } from "@/hooks/use-install";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 import { isChunkError, recoverFromChunkError } from "@/lib/chunk-recovery";
+import { applyTheme, getTheme, themeBootScript } from "@/lib/theme";
 
 // Registered as early as possible: the browser's "installable" event can fire right after load.
 setupInstall();
@@ -121,8 +122,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
         <HeadContent />
       </head>
       <body>
@@ -136,6 +138,15 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
+
+  useEffect(() => {
+    // Keep "System" theme in step with the phone/computer setting.
+    applyTheme(getTheme());
+    const mq = matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => { if (getTheme() === "system") applyTheme("system"); };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   useEffect(() => {
     // After a new deploy, a page left open still runs the old code and its files no longer

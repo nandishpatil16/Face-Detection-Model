@@ -4,7 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Camera, Check, ImageUp, Loader2, RotateCcw, ScanFace, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useClasses, classLabel } from "@/hooks/use-session";
+import { useClasses, classLabel , useMe } from "@/hooks/use-session";
 import { PageHeader } from "@/components/PageHeader";
 import { CameraCapture } from "@/components/CameraCapture";
 import { Button } from "@/components/ui/button";
@@ -56,6 +56,11 @@ function TakeAttendance() {
   useEffect(() => { sessionStorage.setItem(FORM_KEY, JSON.stringify({ classId, subject })); }, [classId, subject]);
   // Drop a remembered class that no longer exists.
   useEffect(() => { if (!isLoading && classId && !classes.some((c) => c.id === classId)) setClassId(""); }, [isLoading, classes, classId]);
+  // Pre-select the teacher's default class (Settings → Attendance) when nothing is chosen yet.
+  const { data: me } = useMe();
+  useEffect(() => {
+    if (!classId && me?.defaultClassId && classes.some((c) => c.id === me.defaultClassId)) setClassId(me.defaultClassId);
+  }, [me?.defaultClassId, classes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   // Warm up the face models in the background worker. On phones this is heavy (download +

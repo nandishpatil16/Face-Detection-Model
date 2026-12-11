@@ -22,7 +22,7 @@ const byRoll = (a: { roll: string; name: string }, b: { roll: string; name: stri
   (a.roll || "~").localeCompare(b.roll || "~", undefined, { numeric: true }) || a.name.localeCompare(b.name);
 const pct = (p: number, t: number) => (t ? (p / t) * 100 : 0);
 
-export function buildReport(records: ReportRecord[]) {
+export function buildReport(records: ReportRecord[], threshold = LOW_ATTENDANCE) {
   const sessions = new Map<string, SessionInfo>();
   const students = new Map<string, StudentRow>();
   for (const r of records) {
@@ -46,7 +46,7 @@ export function buildReport(records: ReportRecord[]) {
     const ss = sessionList.filter((s) => s.subject === subject);
     const present = ss.reduce((n, s) => n + s.present, 0);
     const total = ss.reduce((n, s) => n + s.total, 0);
-    const below = studentRows.filter((st) => st.bySubject[subject] && pct(st.bySubject[subject]!.present, st.bySubject[subject]!.total) < LOW_ATTENDANCE).length;
+    const below = studentRows.filter((st) => st.bySubject[subject] && pct(st.bySubject[subject]!.present, st.bySubject[subject]!.total) < threshold).length;
     return { subject, held: ss.length, present, total, pct: pct(present, total), below };
   });
 
@@ -67,7 +67,8 @@ export function buildReport(records: ReportRecord[]) {
     subjectRows,
     dayRows,
     average: pct(totalPresent, totalMarks),
-    below: studentRows.filter((s) => s.pct < LOW_ATTENDANCE).length,
+    below: studentRows.filter((s) => s.pct < threshold).length,
+    threshold,
   };
 }
 export type Report = ReturnType<typeof buildReport>;

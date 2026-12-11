@@ -10,7 +10,17 @@ export function useMe() {
       if (!u.user) return null;
       const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", u.user.id);
       const list = (roles ?? []).map((r) => r.role);
-      return { id: u.user.id, email: u.user.email ?? "", isAdmin: list.includes("admin"), roles: list };
+      const meta = (u.user.user_metadata ?? {}) as Record<string, unknown>;
+      const str = (k: string) => (typeof meta[k] === "string" ? (meta[k] as string) : "");
+      const name = str("full_name") || str("name");
+      return {
+        id: u.user.id, email: u.user.email ?? "", isAdmin: list.includes("admin"), roles: list,
+        name, phone: str("phone"), designation: str("designation"), defaultClassId: str("default_class_id"),
+        avatarUrl: str("avatar_url") || str("picture"),
+        initials: (name || u.user.email || "?").split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join(""),
+        provider: (u.user.app_metadata?.["provider"] as string | undefined) ?? "email",
+        createdAt: u.user.created_at, lastSignInAt: u.user.last_sign_in_at ?? null,
+      };
     },
     staleTime: 5 * 60_000,
   });

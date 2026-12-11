@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      app_settings: {
+        Row: {
+          academic_year: string
+          id: number
+          institution_address: string
+          institution_name: string
+          min_attendance: number
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          academic_year?: string
+          id?: number
+          institution_address?: string
+          institution_name?: string
+          min_attendance?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          academic_year?: string
+          id?: number
+          institution_address?: string
+          institution_name?: string
+          min_attendance?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       attendance_records: {
         Row: {
           attendance_status: Database["public"]["Enums"]["attendance_status"]

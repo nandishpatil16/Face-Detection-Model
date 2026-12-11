@@ -79,3 +79,18 @@ export const sendAbsenceSms = createServerFn({ method: "POST" })
       sent, failed,
     };
   });
+
+/** Admin only: sends one test SMS to a number the admin types, to check the setup works. */
+export const sendTestSms = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) => z.object({ phone: z.string().min(10).max(20) }).parse(d))
+  .handler(async ({ data, context }) => {
+    const { data: roles } = await context.supabase.from("user_roles").select("role").eq("user_id", context.userId);
+    if (!(roles ?? []).some((r) => r.role === "admin")) return { ok: false, message: "Only an administrator can send a test SMS." };
+    const p = provider();
+    if (!p) return { ok: false, message: "Automatic SMS is not set up yet." };
+    const number = indianMobile(data.phone);
+    if (!number) return { ok: false, message: "Enter a valid 10-digit Indian mobile number." };
+    const r = await p.send(number, "RollCall test message: automatic absence SMS is working.");
+    return r.ok ? { ok: true, message: `Test SMS sent to ${number}.` } : { ok: false, message: r.error };
+  });

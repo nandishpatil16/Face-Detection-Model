@@ -1,9 +1,9 @@
 // Builds a formatted Excel workbook for an attendance report. exceljs is loaded only when a
 // teacher downloads, so it never slows the app down.
 import type { Worksheet } from "exceljs";
-import { LOW_ATTENDANCE, niceDate, parseDate, type Report } from "./report";
+import { niceDate, parseDate, type Report } from "./report";
 
-type Meta = { title: string; className: string; periodText: string; subject: string; classOf: (id: string) => string; allClasses: boolean };
+type Meta = { title: string; institution?: string; className: string; periodText: string; subject: string; classOf: (id: string) => string; allClasses: boolean };
 
 const GREEN = "FF1F6B47";
 const LIGHT = "FFEAF3EE";
@@ -16,7 +16,7 @@ const statusShort: Record<string, string> = { present: "P", absent: "A", needs_r
 const statusLong: Record<string, string> = { present: "Present", absent: "Absent", needs_review: "Needs review" };
 
 function titleBlock(ws: Worksheet, sheetTitle: string, meta: Meta, width: number) {
-  ws.addRow([meta.title]);
+  ws.addRow([meta.institution ? `${meta.institution} — ${meta.title}` : meta.title]);
   ws.mergeCells(1, 1, 1, Math.max(width, 4));
   Object.assign(ws.getCell(1, 1), { font: { bold: true, size: 16, color: { argb: GREEN } } });
   ws.getRow(1).height = 24;
@@ -88,26 +88,26 @@ export async function downloadReportXlsx(report: Report, meta: Meta, fileName: s
     header(ws, cols);
     const pctCol = cols.length - 1;
     report.students.forEach((s, i) => {
-      const low = s.pct < LOW_ATTENDANCE;
+      const low = s.pct < report.threshold;
       body(ws, [i + 1, s.roll || "—", s.usn, s.name, ...(meta.allClasses ? [meta.classOf(s.classId)] : []),
         ...report.subjects.map((sub) => (s.bySubject[sub] ? `${s.bySubject[sub]!.present} / ${s.bySubject[sub]!.total}` : "—")),
-        s.present, s.total - s.present, s.total, s.pct / 100, low ? `Below ${LOW_ATTENDANCE}%` : "Good"], { pctCol, low, zebra: i % 2 === 1 });
+        s.present, s.total - s.present, s.total, s.pct / 100, low ? `Below ${report.threshold}%` : "Good"], { pctCol, low, zebra: i % 2 === 1 });
     });
     const tp = report.students.reduce((n, s) => n + s.present, 0);
     const tt = report.students.reduce((n, s) => n + s.total, 0);
     totalRow(ws, ["Class total", "", "", `${report.students.length} students`, ...(meta.allClasses ? [""] : []),
       ...report.subjectRows.map((r) => `${r.present} / ${r.total}`), tp, tt - tp, tt, report.average / 100,
-      `${report.below} below ${LOW_ATTENDANCE}%`], pctCol);
+      `${report.below} below ${report.threshold}%`], pctCol);
     ws.columns.forEach((c, i) => { c.width = [6, 9, 16, 26][i] ?? (meta.allClasses && i === 4 ? 22 : 14); });
   }
 
   // 2. Subject-wise
   {
     const ws = wb.addWorksheet("Subject-wise");
-    const cols = ["Subject", "Classes held", "Total marks", "Present marks", "Average attendance %", `Students below ${LOW_ATTENDANCE}%`];
+    const cols = ["Subject", "Classes held", "Total marks", "Present marks", "Average attendance %", `Students below ${report.threshold}%`];
     titleBlock(ws, "Subject-wise attendance", meta, cols.length);
     header(ws, cols);
-    report.subjectRows.forEach((r, i) => body(ws, [r.subject, r.held, r.total, r.present, r.pct / 100, r.below], { pctCol: 5, low: r.pct < LOW_ATTENDANCE, zebra: i % 2 === 1 }));
+    report.subjectRows.forEach((r, i) => body(ws, [r.subject, r.held, r.total, r.present, r.pct / 100, r.below], { pctCol: 5, low: r.pct < report.threshold, zebra: i % 2 === 1 }));
     ws.columns.forEach((c, i) => { c.width = i === 0 ? 28 : 18; });
   }
 
@@ -126,7 +126,7 @@ export async function downloadReportXlsx(report: Report, meta: Meta, fileName: s
         if (c.value === "A") { c.font = { bold: true, color: { argb: RED } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: RED_BG } }; }
         if (c.value === "P") c.font = { color: { argb: GREEN } };
       });
-      if (s.pct < LOW_ATTENDANCE) row.getCell(cols.length).font = { bold: true, color: { argb: RED } };
+      if (s.pct < report.threshold) row.getCell(cols.length).font = { bold: true, color: { argb: RED } };
     });
     totalRow(ws, ["", "Present (of total)", ...report.sessions.map((x) => `${x.present}/${x.total}`), "", "", ""]);
     ws.columns.forEach((c, i) => { c.width = i === 0 ? 9 : i === 1 ? 26 : 11; });
@@ -141,7 +141,7 @@ export async function downloadReportXlsx(report: Report, meta: Meta, fileName: s
     report.sessions.forEach((s, i) => {
       const p = s.total ? s.present / s.total : 0;
       body(ws, [niceDate(s.date), dayName(s.date), ...(meta.allClasses ? [meta.classOf(s.classId)] : []), s.subject, s.present, s.total - s.present, s.total, p],
-        { pctCol: cols.length, low: p * 100 < LOW_ATTENDANCE, zebra: i % 2 === 1 });
+        { pctCol: cols.length, low: p * 100 < report.threshold, zebra: i % 2 === 1 });
     });
     ws.columns.forEach((c, i) => { c.width = [14, 8][i] ?? (meta.allClasses && i === 2 ? 22 : 16); });
   }

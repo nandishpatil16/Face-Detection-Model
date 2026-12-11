@@ -13,8 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadCsv } from "@/lib/csv";
-import { buildReport, isoDate, LOW_ATTENDANCE, niceDate, periodLabel, periodRange, shiftAnchor, type Period, type ReportRecord } from "@/lib/report";
+import { buildReport, isoDate, niceDate, periodLabel, periodRange, shiftAnchor, type Period, type ReportRecord } from "@/lib/report";
 import { cn } from "@/lib/utils";
+import { useAppSettings } from "@/hooks/use-settings";
 
 export const Route = createFileRoute("/_authenticated/reports")({
   head: () => ({ meta: [{ title: "Reports — RollCall" }] }),
@@ -25,8 +26,8 @@ const periods: { value: Period; label: string }[] = [
   { value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "custom", label: "From – to" },
 ];
 
-function Pct({ value }: { value: number }) {
-  const low = value < LOW_ATTENDANCE;
+function Pct({ value, min }: { value: number; min: number }) {
+  const low = value < min;
   return (
     <div className="flex items-center justify-end gap-2">
       <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block">
@@ -39,6 +40,8 @@ function Pct({ value }: { value: number }) {
 
 function Reports() {
   const { data: classes = [] } = useClasses();
+  const { data: settings } = useAppSettings();
+  const LOW_ATTENDANCE = settings?.min_attendance ?? 75;
   const today = isoDate(new Date());
   const [period, setPeriod] = useState<Period>("month");
   const [anchor, setAnchor] = useState(today);
@@ -87,8 +90,8 @@ function Reports() {
     const q = student.trim().toLowerCase();
     return buildReport(rows.filter((r) =>
       (subjectFilter === "all" || r.session.subject === subjectFilter) &&
-      (!q || `${r.student.name} ${r.student.usn} ${r.student.roll}`.toLowerCase().includes(q))));
-  }, [rows, subjectFilter, student]);
+      (!q || `${r.student.name} ${r.student.usn} ${r.student.roll}`.toLowerCase().includes(q))), LOW_ATTENDANCE);
+  }, [rows, subjectFilter, student, LOW_ATTENDANCE]);
 
   const classOf = (id: string) => { const c = classes.find((x) => x.id === id); return c ? classLabel(c) : ""; };
   const className = classId === "all" ? "All classes" : classOf(classId);
@@ -101,7 +104,7 @@ function Reports() {
     setExporting(true);
     try {
       const { downloadReportXlsx } = await import("@/lib/report-xlsx");
-      await downloadReportXlsx(report, { title: "Attendance Report", className, periodText, subject: subjectText, classOf, allClasses: classId === "all" }, `${fileBase}.xlsx`);
+      await downloadReportXlsx(report, { title: "Attendance Report", institution: settings?.institution_name ?? "", className, periodText, subject: subjectText, classOf, allClasses: classId === "all" }, `${fileBase}.xlsx`);
       toast.success("Excel report downloaded.");
     } catch (e) {
       toast.error(`Could not create the Excel file${e instanceof Error ? ` (${e.message})` : ""}.`);
@@ -123,7 +126,9 @@ function Reports() {
     <>
       {/* Print-only letterhead */}
       <div className="print-only mb-4 hidden border-b pb-3">
-        <h1 className="text-xl font-bold">Attendance Report</h1>
+        {settings?.institution_name && <p className="text-sm font-semibold uppercase tracking-wide">{settings.institution_name}</p>}
+        {settings?.institution_address && <p className="text-xs">{settings.institution_address}</p>}
+        <h1 className="mt-1 text-xl font-bold">Attendance Report</h1>
         <p className="text-sm">{className} · {subjectText} · {periodText}</p>
       </div>
 
@@ -219,7 +224,7 @@ function Reports() {
                         return <TableCell key={sub} className={cn("tabular hidden text-center md:table-cell", b && (b.present / b.total) * 100 < LOW_ATTENDANCE && "text-destructive")}>{b ? `${b.present}/${b.total}` : "—"}</TableCell>;
                       })}
                       <TableCell className="tabular text-center">{s.present}/{s.total}</TableCell>
-                      <TableCell><Pct value={s.pct} /></TableCell>
+                      <TableCell><Pct min={LOW_ATTENDANCE} value={s.pct} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -236,7 +241,7 @@ function Reports() {
                 <TableBody>
                   {report.subjectRows.map((r) => (
                     <TableRow key={r.subject}><TableCell className="font-medium">{r.subject}</TableCell><TableCell className="tabular text-center">{r.held}</TableCell>
-                      <TableCell className={cn("tabular text-center", r.below > 0 && "text-destructive")}>{r.below}</TableCell><TableCell><Pct value={r.pct} /></TableCell></TableRow>
+                      <TableCell className={cn("tabular text-center", r.below > 0 && "text-destructive")}>{r.below}</TableCell><TableCell><Pct min={LOW_ATTENDANCE} value={r.pct} /></TableCell></TableRow>
                   ))}
                 </TableBody>
               </Table>
@@ -288,7 +293,7 @@ function Reports() {
                       <TableCell className="whitespace-nowrap">{niceDate(x.date)}</TableCell><TableCell className="font-medium">{x.subject}</TableCell>
                       {classId === "all" && <TableCell className="hidden md:table-cell">{classOf(x.classId)}</TableCell>}
                       <TableCell className="tabular text-center">{x.present}</TableCell><TableCell className="tabular text-center">{x.total - x.present}</TableCell>
-                      <TableCell><Pct value={x.total ? (x.present / x.total) * 100 : 0} /></TableCell>
+                      <TableCell><Pct min={LOW_ATTENDANCE} value={x.total ? (x.present / x.total) * 100 : 0} /></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
