@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -40,21 +40,29 @@ function StudentsPage() {
   const [photo, setPhoto] = useState<{ descriptor: number[]; modelVersion: string } | null>(null);
   const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; msg: string; ok: boolean } | null>(null);
   const enrollFn = useServerFn(enrollFace);
+  // Each photo analysis gets a number; a result arriving after the form was closed or another
+  // photo was picked is thrown away, so a face can never end up on the wrong student.
+  const photoJob = useRef(0);
+  function resetPhoto() { photoJob.current++; setPhoto(null); setPhotoStatus(null); }
+  function openEditor(v: (typeof empty & { id?: string }) | null) { resetPhoto(); setEditing(v); }
 
   async function onPhotoFile(file: File | null) {
-    setPhoto(null); setPhotoStatus(null);
+    resetPhoto();
+    const job = photoJob.current;
     if (!file) return;
     const err = validateImageFile(file);
     if (err) return setPhotoStatus({ busy: false, msg: err, ok: false });
+    const live = () => job === photoJob.current;
     try {
       setPhotoStatus({ busy: true, msg: "Analyzing photo…", ok: false });
       const { extractReference, MODEL_VERSION } = await import("@/lib/face-engine");
       const img = await prepareImage(file, 1200);
-      const ref = await extractReference(img.blob, (msg) => setPhotoStatus({ busy: true, msg, ok: false }));
+      const ref = await extractReference(img.blob, (msg) => { if (live()) setPhotoStatus({ busy: true, msg, ok: false }); });
+      if (!live()) return;
       if (!ref.ok) return setPhotoStatus({ busy: false, msg: ref.reason, ok: false });
       setPhoto({ descriptor: ref.descriptor, modelVersion: MODEL_VERSION });
       setPhotoStatus({ busy: false, msg: "Face detected — will be used for recognition.", ok: true });
-    } catch (e) { console.error(e); setPhotoStatus({ busy: false, msg: `Could not be processed on this device${e instanceof Error && e.message ? ` (${e.message})` : ""}.`, ok: false }); }
+    } catch (e) { console.error(e); if (live()) setPhotoStatus({ busy: false, msg: `Could not be processed on this device${e instanceof Error && e.message ? ` (${e.message})` : ""}.`, ok: false }); }
   }
   const countsFn = useServerFn(getEmbeddingCounts);
   const delEmb = useServerFn(deleteEmbeddings);
@@ -75,7 +83,7 @@ function StudentsPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || photoStatus?.busy) return;
     const { id, ...rest } = editing;
     const payload = {
       ...rest,
@@ -94,16 +102,18 @@ function StudentsPage() {
       const r = await enrollFn({ data: { studentId: newId, descriptor: photo.descriptor, modelVersion: photo.modelVersion } });
       if (!r.ok) toast.warning(`Saved, but face photo was not enrolled: ${r.message}`);
       else toast.success("Face photo enrolled.");
+    } else if (!id && payload.biometric_consent && photoStatus && !photoStatus.ok) {
+      toast.warning(`Saved without a face photo: ${photoStatus.msg} Add one via "Add reference photos".`);
     } else if (!id && photo && !payload.biometric_consent) {
       toast.warning("Photo ignored — consent is off.");
     }
-    setPhoto(null); setPhotoStatus(null);
+    resetPhoto();
     if (id && prev?.biometric_consent && !payload.biometric_consent) {
       await delEmb({ data: { studentId: id } });
       toast.info("Consent withdrawn — face templates deleted.");
     }
     toast.success(id ? "Student updated" : "Student enrolled");
-    setEditing(null);
+    openEditor(null);
     qc.invalidateQueries({ queryKey: ["students"] });
     qc.invalidateQueries({ queryKey: ["emb-counts"] });
   }
@@ -122,7 +132,7 @@ function StudentsPage() {
             ["USN", "Name", "Roll", "Class", "Department", "Year", "Section", "Consent"],
             ...filtered.map((s) => [s.student_id, s.full_name, s.roll_number, s.class_id ? classLabel(classMap[s.class_id] ?? { class_name: "", section: "" }) : "", s.department, s.academic_year, s.section, s.biometric_consent ? "Yes" : "No"]),
           ])}><Download className="mr-2 h-4 w-4" />Export</Button>
-          <Button onClick={() => setEditing({ ...empty, class_id: classFilter !== "all" ? classFilter : "" })}><Plus className="mr-2 h-4 w-4" />Add student</Button>
+          <Button onClick={() => openEditor({ ...empty, class_id: classFilter !== "all" ? classFilter : "" })}><Plus className="mr-2 h-4 w-4" />Add student</Button>
         </>} />
       <div className="mb-4 flex flex-col gap-2 sm:flex-row">
         <Input placeholder="Search name, USN or roll…" value={q} onChange={(e) => setQ(e.target.value)} className="sm:max-w-xs" />
@@ -160,7 +170,7 @@ function StudentsPage() {
                       <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={`Actions for ${s.full_name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem disabled={!s.biometric_consent} onClick={() => setEnrolling(s)}><ScanFace className="mr-2 h-4 w-4" />Add reference photos</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => setEditing({ ...empty, ...s, class_id: s.class_id ?? "" })}><Pencil className="mr-2 h-4 w-4" />Edit details</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => openEditor({ ...empty, ...s, class_id: s.class_id ?? "" })}><Pencil className="mr-2 h-4 w-4" />Edit details</DropdownMenuItem>
                         {<><DropdownMenuSeparator /><DropdownMenuItem className="text-destructive" onClick={() => remove(s)}><Trash2 className="mr-2 h-4 w-4" />Delete student</DropdownMenuItem></>}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -172,7 +182,7 @@ function StudentsPage() {
         </div>
       )}
 
-      <Dialog open={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
+      <Dialog open={!!editing} onOpenChange={(o) => { if (!o) openEditor(null); }}>
         <DialogContent className="max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>{editing?.id ? "Edit student" : "Add student"}</DialogTitle></DialogHeader>
           {editing && (
@@ -208,7 +218,9 @@ function StudentsPage() {
                   )}
                 </div>
               )}
-              <Button className="sm:col-span-2">Save</Button>
+              <Button className="sm:col-span-2" disabled={!!photoStatus?.busy}>
+                {photoStatus?.busy ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Analyzing photo — please wait</> : "Save"}
+              </Button>
             </form>
           )}
         </DialogContent>
