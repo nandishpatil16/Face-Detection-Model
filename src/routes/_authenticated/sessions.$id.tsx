@@ -229,7 +229,7 @@ function Review() {
             <h1 className="text-xl font-semibold md:text-2xl">{session.subject}</h1>
             <Badge variant={confirmed ? "default" : "outline"}>{confirmed ? "Confirmed" : "Draft"}</Badge>
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">{session.classes ? classLabel(session.classes) : ""} · {session.attendance_date}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{session.classes ? classLabel(session.classes) : ""} · {niceDate(session.attendance_date)}</p>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="no-print"><MoreHorizontal className="mr-2 h-4 w-4" />Actions</Button></DropdownMenuTrigger>
@@ -330,11 +330,12 @@ function Review() {
       ) : (
         <section className="rounded-lg border bg-card">
           <div className="no-print flex flex-col gap-2 border-b p-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="grid grid-cols-4 gap-1 rounded-md bg-muted p-1 sm:inline-flex">
               {(["all", "needs_review", "present", "absent"] as Filter[]).map((f) => (
                 <button key={f} onClick={() => setFilter(f)}
-                  className={cn("whitespace-nowrap rounded-md px-3 py-1.5 text-sm", filter === f ? "bg-secondary font-medium" : "text-muted-foreground hover:text-foreground")}>
-                  {f === "all" ? `All ${records.length}` : `${statusLabel[f]} ${counts[f]}`}
+                  className={cn("flex flex-col items-center whitespace-nowrap rounded px-2 py-1 text-xs sm:flex-row sm:gap-1.5 sm:px-3 sm:text-sm", filter === f ? "bg-card font-medium shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                  <span>{f === "all" ? "All" : f === "needs_review" ? "Review" : statusLabel[f]}</span>
+                  <span className="tabular font-semibold">{f === "all" ? records.length : counts[f]}</span>
                 </button>
               ))}
             </div>

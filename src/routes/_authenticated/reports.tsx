@@ -143,12 +143,12 @@ function Reports() {
           <h1 className="text-xl font-semibold md:text-2xl">Attendance reports</h1>
           <p className="mt-1 text-sm text-muted-foreground">{className} · {subjectText} · {periodText}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={downloadExcel} disabled={!hasData || exporting}>
-            {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-2 h-4 w-4" />}Download Excel
+        <div className="grid grid-cols-3 gap-2 sm:flex">
+          <Button className="px-2 sm:px-4" onClick={downloadExcel} disabled={!hasData || exporting}>
+            {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-1.5 h-4 w-4 sm:mr-2" />}<span className="sm:hidden">Excel</span><span className="hidden sm:inline">Download Excel</span>
           </Button>
-          <Button variant="outline" onClick={downloadSummaryCsv} disabled={!hasData}><Download className="mr-2 h-4 w-4" />CSV</Button>
-          <Button variant="outline" onClick={() => window.print()} disabled={!hasData}><Printer className="mr-2 h-4 w-4" />Print / PDF</Button>
+          <Button variant="outline" className="px-2 sm:px-4" onClick={downloadSummaryCsv} disabled={!hasData}><Download className="mr-2 h-4 w-4" />CSV</Button>
+          <Button variant="outline" className="px-2 sm:px-4" onClick={() => window.print()} disabled={!hasData}><Printer className="mr-1.5 h-4 w-4 sm:mr-2" />PDF<span className="hidden sm:inline">&nbsp;/ Print</span></Button>
         </div>
       </div>
 

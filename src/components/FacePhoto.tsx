@@ -25,11 +25,13 @@ function textWidth(t: string, font: string) {
   return ctx.measureText(t).width;
 }
 
-export function labelFor(f: ResolvedFace, people: Record<string, Info>) {
+export function labelFor(f: ResolvedFace, people: Record<string, Info>, short = false) {
   if (!f.student_id) return "Unknown";
   const p = people[f.student_id];
   if (!p) return "Student";
-  return `${p.name}${p.roll ? ` · ${p.roll}` : ""}${f.state === "uncertain" ? " ?" : ""}`;
+  // Small screens: first name only — full name, roll and USN are in the list under the photo.
+  const name = short ? p.name.split(/\s+/)[0]! : p.name;
+  return `${name}${!short && p.roll ? ` · ${p.roll}` : ""}${f.state === "uncertain" ? " ?" : ""}`;
 }
 
 export function FacePhoto({ src, faces, people, showLabels, selected, disabled, onSelect }: Props) {
@@ -45,12 +47,13 @@ export function FacePhoto({ src, faces, people, showLabels, selected, disabled, 
 
   const small = size.w < 520;
   const fontPx = small ? 10 : 11;
-  const font = `600 ${fontPx}px ui-sans-serif, system-ui, sans-serif`;
-  const labels = useMemo(() => faces.map((f, i) => `${i + 1}  ${labelFor(f, people)}`), [faces, people]);
+  const family = typeof document !== "undefined" ? getComputedStyle(document.body).fontFamily : "sans-serif";
+  const font = `600 ${fontPx}px ${family}`;
+  const labels = useMemo(() => faces.map((f, i) => `${i + 1} ${labelFor(f, people, small)}`), [faces, people, small]);
   const placed = useMemo(() => {
     if (!size.w) return [];
     const boxes = faces.map((f) => ({ x: f.box.x * size.w, y: f.box.y * size.h, w: f.box.w * size.w, h: f.box.h * size.h }));
-    const sizes = labels.map((t) => ({ w: Math.min(size.w, Math.ceil(textWidth(t, font)) + 10), h: fontPx + 6 }));
+    const sizes = labels.map((t) => ({ w: Math.min(size.w, Math.ceil(textWidth(t, font) * 1.06) + 12), h: fontPx + 6 }));
     return layoutLabels(boxes, sizes, size.w, size.h);
   }, [faces, labels, size, font, fontPx]);
 
