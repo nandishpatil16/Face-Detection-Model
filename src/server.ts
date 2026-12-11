@@ -54,8 +54,25 @@ function withIsolation(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+// Configuration check for operators: says whether the server can reach the database with its
+// secret key. Reports only booleans and error text, never key values.
+async function health(): Promise<Response> {
+  const out: Record<string, unknown> = { ok: false, supabaseUrl: import.meta.env["VITE_SUPABASE_URL"] ?? null };
+  out["serviceRoleKeySet"] = !!process.env["SUPABASE_SERVICE_ROLE_KEY"];
+  try {
+    const { supabaseAdmin } = await import("./integrations/supabase/client.server");
+    const { error } = await supabaseAdmin.from("classes").select("id", { count: "exact", head: true });
+    out["database"] = error ? `error: ${error.message}` : "ok";
+    out["ok"] = !error;
+  } catch (e) {
+    out["database"] = `error: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  return new Response(JSON.stringify(out), { status: out["ok"] ? 200 : 503, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+}
+
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    if (new URL(request.url).pathname === "/api/health") return withIsolation(await health());
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

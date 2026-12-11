@@ -30,8 +30,9 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 }
 
 function createSupabaseAdminClient() {
-  const SUPABASE_URL = process.env['SUPABASE_URL'];
-  const SUPABASE_SERVICE_ROLE_KEY = process.env['SUPABASE_SERVICE_ROLE_KEY'];
+  // Prefer the build-time public URL so a stale host variable can't point at another project.
+  const SUPABASE_URL = import.meta.env['VITE_SUPABASE_URL'] || process.env['SUPABASE_URL'];
+  const SUPABASE_SERVICE_ROLE_KEY = process.env['SUPABASE_SERVICE_ROLE_KEY']?.trim();
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
     const missing = [
@@ -41,6 +42,19 @@ function createSupabaseAdminClient() {
     const message = `Missing Supabase environment variable(s): ${missing.join(', ')}. Add them to the server environment.`;
     console.error(`[Supabase] ${message}`);
     throw new Error(message);
+  }
+
+  // A legacy service_role key is a JWT naming its project; catch a key from another project early.
+  const ref = new URL(SUPABASE_URL).hostname.split('.')[0];
+  const parts = SUPABASE_SERVICE_ROLE_KEY.split('.');
+  if (parts.length === 3) {
+    try {
+      const claims = JSON.parse(atob(parts[1]!.replace(/-/g, '+').replace(/_/g, '/'))) as { ref?: string; role?: string };
+      if (claims.ref && claims.ref !== ref) throw new Error(`SUPABASE_SERVICE_ROLE_KEY belongs to project "${claims.ref}", but the app uses "${ref}". Update it in the server environment.`);
+      if (claims.role && claims.role !== 'service_role') throw new Error(`SUPABASE_SERVICE_ROLE_KEY is a "${claims.role}" key; use the service_role (secret) key.`);
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('SUPABASE_SERVICE_ROLE_KEY')) { console.error(`[Supabase] ${e.message}`); throw e; }
+    }
   }
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {

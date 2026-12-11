@@ -26,6 +26,16 @@ function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  // Show "Continue with Google" only once Google is enabled in Supabase (Authentication -> Sign In / Providers).
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  useEffect(() => {
+    const url = import.meta.env["VITE_SUPABASE_URL"], key = import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"];
+    if (!url || !key) return;
+    fetch(`${url}/auth/v1/settings`, { headers: { apikey: key } })
+      .then((r) => r.json())
+      .then((s: { external?: { google?: boolean } }) => setGoogleEnabled(!!s.external?.google))
+      .catch(() => setGoogleEnabled(false));
+  }, []);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -44,9 +54,10 @@ function AuthPage() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) toast.error(error.message);
     } else {
-      const { error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
+      const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin + "/auth" } });
       if (error) toast.error(error.message);
-      else toast.success("Check your email to confirm your account.");
+      else if (data.session) toast.success("Account created.");
+      else toast.success("Check your email to confirm your account, then sign in.");
     }
     setBusy(false);
   }
@@ -80,8 +91,12 @@ function AuthPage() {
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "in" ? "Use your college account." : "The first account becomes the administrator."}
           </p>
-          <Button variant="outline" className="mt-6 w-full" onClick={google}>Continue with Google</Button>
-          <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" /></div>
+          {googleEnabled ? (
+            <>
+              <Button variant="outline" className="mt-6 w-full" onClick={google}>Continue with Google</Button>
+              <div className="my-5 flex items-center gap-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" /></div>
+            </>
+          ) : <div className="mt-6" />}
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-1.5"><Label htmlFor="email">Email</Label>
               <Input id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
