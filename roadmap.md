@@ -1,0 +1,11 @@
+# Roadmap
+- [x] Database, roles, audit log, private photo storage
+- [x] Sign-in (email + Google), admin/teacher roles
+- [x] Classes and student enrolment with consent
+- [x] Recognition integration point (inactive until service configured)
+- [x] Capture/upload, photo overlay, review & confirm
+- [x] Dashboard, reports, CSV export, print
+- [x] Works on phone + laptop ("complete web and app")
+- [x] Working face recognition (on-device detection, server-side matching)
+- [x] Professional redesign, actions in menus
+- [ ] Calibrate threshold on real consented classroom photos — needs the college's photos

@@ -1,0 +1,2 @@
+[install]
+# Use npm for a fully reproducible installation from package-lock.json.

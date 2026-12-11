@@ -1,0 +1,35 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import tsConfigPaths from "vite-tsconfig-paths";
+import tailwindcss from "@tailwindcss/vite";
+import { nitro } from "nitro/vite";
+
+// Cross-origin isolation enables multi-threaded WASM for the face engine. Every response (HTML,
+// JS and workers) needs these headers, or the engine's worker threads are blocked.
+const isolation = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "credentialless",
+};
+
+export default defineConfig(({ command }) => ({
+  server: {
+    host: true,
+    port: 8080,
+    strictPort: true,
+    headers: isolation,
+  },
+  preview: { headers: isolation },
+  plugins: [
+    tsConfigPaths({ projects: ["./tsconfig.json"] }),
+    tailwindcss(),
+    tanstackStart({
+      server: { entry: "server" },
+    }),
+    react(),
+    ...(command === "build" ? [nitro({ preset: "node-server", routeRules: { "/**": { headers: isolation } } })] : []),
+  ],
+  resolve: {
+    dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],
+  },
+}));
