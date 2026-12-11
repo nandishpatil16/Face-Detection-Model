@@ -175,7 +175,7 @@
     input, select, textarea { font-size: 16px !important; }
   }
   /* Fixed bars get their own layer so they stay put while the page scrolls. */
-  .gpu-layer { transform: translateZ(0); will-change: transform; backface-visibility: hidden; contain: layout paint; }
+  .gpu-layer { transform: translateZ(0); will-change: transform; backface-visibility: hidden; }
   h1, h2, h3 { letter-spacing: -0.01em; }
   .tabular { font-variant-numeric: tabular-nums; }
   @media print {
