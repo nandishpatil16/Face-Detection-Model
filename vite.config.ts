@@ -12,7 +12,11 @@ const isolation = {
   "Cross-Origin-Embedder-Policy": "credentialless",
 };
 
+// One id per build, shared by the page and the server, so an open page can tell it is outdated.
+const buildId = (process.env["VERCEL_GIT_COMMIT_SHA"] ?? "").slice(0, 12) || `local-${Date.now()}`;
+
 export default defineConfig(({ command }) => ({
+  define: { __BUILD_ID__: JSON.stringify(buildId) },
   server: {
     host: true,
     port: 8080,

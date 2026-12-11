@@ -72,7 +72,13 @@ async function health(): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    if (new URL(request.url).pathname === "/api/health") return withIsolation(await health());
+    const path = new URL(request.url).pathname;
+    if (path === "/api/health") return withIsolation(await health());
+    if (path === "/api/version") {
+      return withIsolation(new Response(JSON.stringify({ build: __BUILD_ID__ }), {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      }));
+    }
     try {
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);

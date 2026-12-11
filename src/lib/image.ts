@@ -33,8 +33,39 @@ async function decodeWithBitmap(file: Blob, options?: ImageBitmapOptions): Promi
   return { source: bmp, width: bmp.width, height: bmp.height, release: () => bmp.close() };
 }
 
-async function decodeAny(file: Blob): Promise<Decoded> {
+/** Reads the pixel size from a JPEG/PNG/WebP header without decoding the photo. */
+async function headerSize(file: Blob): Promise<{ w: number; h: number } | null> {
+  try {
+    const b = new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer());
+    const v = new DataView(b.buffer);
+    if (b[0] === 0x89 && b[1] === 0x50) return { w: v.getUint32(16), h: v.getUint32(20) }; // PNG
+    const tag = (o: number) => String.fromCharCode(b[o]!, b[o + 1]!, b[o + 2]!, b[o + 3]!);
+    if (tag(0) === "RIFF" && tag(8) === "WEBP") { // WebP
+      if (tag(12) === "VP8X") return { w: 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16)), h: 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16)) };
+      if (tag(12) === "VP8 ") return { w: v.getUint16(26, true) & 0x3fff, h: v.getUint16(28, true) & 0x3fff };
+      return null;
+    }
+    if (b[0] !== 0xff || b[1] !== 0xd8) return null; // not JPEG
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const m = b[i + 1]!;
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { h: v.getUint16(i + 5), w: v.getUint16(i + 7) };
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
+      i += 2 + v.getUint16(i + 2);
+    }
+  } catch { /* unknown format */ }
+  return null;
+}
+
+async function decodeAny(file: Blob, maxSide: number): Promise<Decoded> {
+  if (file.size === 0) throw new Error("The camera didn't return a photo. Please take it again.");
+  const size = await headerSize(file);
+  const big = size && Math.max(size.w, size.h) > maxSide * 1.5;
   const attempts = [
+    // Decode straight to a smaller size: a 48–200 MP phone photo needs 200 MB–800 MB of memory at
+    // full size, which low-memory phones refuse ("image could not be decoded").
+    ...(big ? [() => decodeWithBitmap(file, { imageOrientation: "from-image", resizeWidth: Math.round(size.w * (maxSide / Math.max(size.w, size.h))), resizeQuality: "high" as const })] : []),
     () => decodeWithBitmap(file, { imageOrientation: "from-image" }),
     () => decodeWithImg(file),
     () => decodeWithBitmap(file),
@@ -50,7 +81,7 @@ async function decodeAny(file: Blob): Promise<Decoded> {
 
 /** Decodes (respecting phone rotation), downscales and re-encodes a photo as a JPEG blob. */
 export async function prepareImage(file: Blob, maxSide = 2000) {
-  const img = await decodeAny(file);
+  const img = await decodeAny(file, maxSide);
   try {
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
     const w = Math.max(1, Math.round(img.width * scale));

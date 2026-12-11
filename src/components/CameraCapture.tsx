@@ -76,10 +76,15 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
     try {
       let blob: Blob | null = null;
       // Full-resolution still from the camera when the browser supports it (Chrome on Android).
+      // On some Android phones takePhoto() never resolves or returns an empty photo, so give it a
+      // few seconds and fall back to a frame from the live preview.
       if (window.ImageCapture) {
-        try { blob = await new window.ImageCapture(track).takePhoto(); } catch { blob = null; }
+        const timeout = new Promise<null>((r) => setTimeout(() => r(null), 5000));
+        try { blob = await Promise.race([new window.ImageCapture(track).takePhoto(), timeout]); } catch { blob = null; }
+        if (blob && blob.size === 0) blob = null;
       }
       if (!blob) {
+        if (!v.videoWidth || !v.videoHeight) throw new Error("camera not ready");
         const c = document.createElement("canvas");
         c.width = v.videoWidth;
         c.height = v.videoHeight;
@@ -87,7 +92,7 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
         blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
         c.width = c.height = 0;
       }
-      if (!blob) throw new Error("capture failed");
+      if (!blob || blob.size === 0) throw new Error("capture failed");
       stop();
       onCapture(new File([blob], `class-${Date.now()}.jpg`, { type: blob.type || "image/jpeg" }));
     } catch {

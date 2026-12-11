@@ -14,6 +14,7 @@ import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { setupInstall } from "@/hooks/use-install";
+import { UpdateBanner } from "@/components/UpdateBanner";
 import { ConfirmHost } from "@/components/ConfirmDialog";
 
 // Registered as early as possible: the browser's "installable" event can fire right after load.
@@ -163,6 +164,7 @@ function RootComponent() {
       <Outlet />
       <Toaster richColors position="top-center" />
       <ConfirmHost />
+      <UpdateBanner />
     </QueryClientProvider>
   );
 }
