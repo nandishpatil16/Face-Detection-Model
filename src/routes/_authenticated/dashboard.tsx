@@ -64,7 +64,7 @@ function Dashboard() {
 
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold">Recent sessions {data?.drafts ? <span className="ml-2 font-normal text-muted-foreground">· {data.drafts} awaiting confirmation</span> : null}</h2>
-        <Link to="/reports" className="text-sm text-primary hover:underline">All reports</Link>
+        <Link to="/reports" className="shrink-0 whitespace-nowrap text-sm text-primary hover:underline">All reports</Link>
       </div>
       {!isLoading && !data?.recent.length ? (
         <EmptyState title="No attendance taken yet" body="Sessions you create will appear here."

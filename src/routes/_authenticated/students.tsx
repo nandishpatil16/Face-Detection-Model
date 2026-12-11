@@ -152,20 +152,20 @@ function StudentsPage() {
         <div className="overflow-x-auto rounded-xl border bg-card">
           <Table>
             <TableHeader><TableRow>
-              <TableHead>Roll</TableHead><TableHead>Name</TableHead><TableHead>USN</TableHead>
-              <TableHead className="hidden md:table-cell">Class</TableHead><TableHead>Face</TableHead><TableHead className="text-right">Actions</TableHead>
+              <TableHead className="w-12">Roll</TableHead><TableHead>Name</TableHead><TableHead className="hidden sm:table-cell">USN</TableHead>
+              <TableHead className="hidden md:table-cell">Class</TableHead><TableHead>Face</TableHead><TableHead className="w-10 text-right"><span className="sr-only sm:not-sr-only">Actions</span></TableHead>
             </TableRow></TableHeader>
             <TableBody>
               {filtered.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell>{s.roll_number || "—"}</TableCell>
-                  <TableCell className="font-medium">{s.full_name}</TableCell>
-                  <TableCell>{s.student_id}</TableCell>
+                  <TableCell><p className="font-medium leading-tight">{s.full_name}</p><p className="text-xs text-muted-foreground sm:hidden">{s.student_id}</p></TableCell>
+                  <TableCell className="hidden whitespace-nowrap sm:table-cell">{s.student_id}</TableCell>
                   <TableCell className="hidden md:table-cell">{s.class_id && classMap[s.class_id] ? classLabel(classMap[s.class_id]) : "—"}</TableCell>
                   <TableCell>
-                    {!s.biometric_consent ? <Badge variant="outline">Manual only</Badge>
-                      : counts[s.id] ? <Badge className="bg-success text-success-foreground">{counts[s.id]} template{counts[s.id] > 1 ? "s" : ""}</Badge>
-                      : <Badge variant="secondary">Consented, not enrolled</Badge>}
+                    {!s.biometric_consent ? <Badge variant="outline" className="whitespace-nowrap">Manual only</Badge>
+                      : counts[s.id] ? <Badge className="whitespace-nowrap bg-success text-success-foreground">{counts[s.id]} photo{counts[s.id] > 1 ? "s" : ""}</Badge>
+                      : <Badge variant="secondary" className="whitespace-nowrap">No photo yet</Badge>}
                   </TableCell>
                   <TableCell className="text-right">
                     <DropdownMenu>

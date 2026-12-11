@@ -240,7 +240,7 @@ function TakeAttendance() {
         </section>
 
         {/* Phones: actions at the end of the page, always reachable */}
-        <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 space-y-1 rounded-lg border bg-card p-3 shadow-lg lg:hidden">
+        <div className="space-y-1 rounded-lg border bg-card p-3 lg:hidden">
           <ActionButtons step={step} file={file} onStart={start} />
         </div>
       </div>
