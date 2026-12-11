@@ -58,6 +58,21 @@ export function detectorInput(img: RGBA, r: Region, size: number) {
 }
 
 /**
+ * Fast SCRFD input from pixels that are already resized and padded to size x size
+ * (e.g. drawn onto a canvas): RGB, (px - 127.5) / 128, NCHW.
+ */
+export function detectorInputFromSquare(px: Uint8ClampedArray, size: number): Float32Array {
+  const plane = size * size;
+  const out = new Float32Array(3 * plane);
+  for (let i = 0, j = 0; i < plane; i++, j += 4) {
+    out[i] = (px[j]! - 127.5) / 128;
+    out[plane + i] = (px[j + 1]! - 127.5) / 128;
+    out[2 * plane + i] = (px[j + 2]! - 127.5) / 128;
+  }
+  return out;
+}
+
+/**
  * Decodes SCRFD's 9 outputs (scores, boxes, keypoints for strides 8/16/32, 2 anchors per cell)
  * into detections in full-image pixel coordinates.
  */

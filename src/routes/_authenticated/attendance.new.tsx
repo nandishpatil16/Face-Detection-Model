@@ -18,7 +18,8 @@ export const Route = createFileRoute("/_authenticated/attendance/new")({
   component: TakeAttendance,
 });
 
-const today = () => new Date().toISOString().slice(0, 10);
+// Local date (toISOString would give yesterday/tomorrow near midnight in many time zones).
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 function TakeAttendance() {
   const navigate = useNavigate();
@@ -34,8 +35,11 @@ function TakeAttendance() {
   const upRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  // Warm up the face models while the teacher fills in the form.
-  useEffect(() => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); }, []);
+  // Warm up the face models in the background worker while the teacher fills in the form.
+  useEffect(() => {
+    const t = setTimeout(() => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); }, 300);
+    return () => clearTimeout(t);
+  }, []);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -79,11 +83,16 @@ function TakeAttendance() {
       if (!session) return;
       if (withPhoto && file) {
         setStep("Preparing photo");
-        const img = await prepareImage(file, /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) ? 1600 : 2000);
+        const img = await prepareImage(file, 2000);
         const path = `${session.id}.jpg`;
-        const { error: upErr } = await supabase.storage.from("class-photos").upload(path, img.blob, { contentType: "image/jpeg", upsert: true });
-        if (upErr) throw upErr;
-        await supabase.from("attendance_sessions").update({ photo_path: path }).eq("id", session.id);
+        // Upload and face analysis run at the same time.
+        const upload = (async () => {
+          const { error: upErr } = await supabase.storage.from("class-photos").upload(path, img.blob, { contentType: "image/jpeg", upsert: true });
+          if (upErr) throw new Error(`Photo upload failed: ${upErr.message}`);
+          const { error: pErr } = await supabase.from("attendance_sessions").update({ photo_path: path }).eq("id", session.id);
+          if (pErr) throw new Error(`Could not attach the photo: ${pErr.message}`);
+        })();
+        upload.catch(() => {}); // reported below
         try {
           setStep("Detecting faces");
           const { detectFaces } = await import("@/lib/face-engine");
@@ -96,8 +105,10 @@ function TakeAttendance() {
         } catch (e) {
           console.error(e);
           const msg = e instanceof Error ? e.message : "";
-          toast.error(`Face recognition failed on this device${msg ? ` (${msg})` : ""}. Try a closer photo, or mark attendance manually on the next screen.`);
+          toast.error(`Face recognition failed${msg ? ` (${msg})` : ""}. You can mark attendance manually on the next screen.`);
         }
+        setStep("Saving photo");
+        try { await upload; } catch (e) { toast.error(e instanceof Error ? e.message : "Photo upload failed."); }
       }
       navigate({ to: "/sessions/$id", params: { id: session.id } });
     } catch (e) {
@@ -126,15 +137,15 @@ function TakeAttendance() {
                 onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
                 <ScanFace className="h-8 w-8 text-muted-foreground" />
                 <p className="mt-3 text-sm font-medium">Add a photo of the class</p>
-                <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight. JPG, PNG or WEBP up to 10 MB.</p>
+                <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight. JPG, PNG, WEBP or HEIC up to 40 MB.</p>
                 <div className="mt-5 flex flex-wrap justify-center gap-2">
                   <Button onClick={() => camRef.current?.click()}><Camera className="mr-2 h-4 w-4" />Capture photo</Button>
                   <Button variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-4 w-4" />Upload photo</Button>
                 </div>
               </div>
             )}
-            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => pick(e.target.files?.[0])} />
-            <input ref={upRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => pick(e.target.files?.[0])} />
+            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+            <input ref={upRef} type="file" accept="image/*,.heic,.heif" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
           </div>
         </section>
 

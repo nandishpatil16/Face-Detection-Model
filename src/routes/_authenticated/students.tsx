@@ -198,7 +198,7 @@ function StudentsPage() {
               {!editing.id && editing.biometric_consent && (
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label htmlFor="face-photo">Student photo (for recognition)</Label>
-                  <Input id="face-photo" type="file" accept="image/jpeg,image/png,image/webp"
+                  <Input id="face-photo" type="file" accept="image/*,.heic,.heif"
                     disabled={photoStatus?.busy} onChange={(e) => onPhotoFile(e.target.files?.[0] ?? null)} />
                   <p className="text-xs text-muted-foreground">One clear, front-facing photo with only this student. It is analyzed on this device and converted to a face template — the photo itself is not stored. You can add more later via “Add reference photos”.</p>
                   {photoStatus && (
@@ -249,7 +249,7 @@ function EnrollDialog({ student, onClose }: { student: Student | null; onClose: 
           <DialogTitle>Reference photos</DialogTitle>
           <DialogDescription>{student?.full_name} — add 2–5 clear, front-facing photos with only this student. Each photo is converted to a face template on this device; the photo itself is not stored.</DialogDescription>
         </DialogHeader>
-        <Input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={!!busy} onChange={(e) => onFiles(e.target.files)} />
+        <Input type="file" accept="image/*,.heic,.heif" multiple disabled={!!busy} onChange={(e) => onFiles(e.target.files)} />
         {busy && <p className="flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{busy}…</p>}
         {results.length > 0 && (
           <ul className="space-y-1 text-sm">
