@@ -247,7 +247,7 @@ function Review() {
       ) : (
         <section className="rounded-lg border bg-card">
           <div className="no-print flex flex-col gap-2 border-b p-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex gap-1 overflow-x-auto">
+            <div className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {(["all", "needs_review", "present", "absent"] as Filter[]).map((f) => (
                 <button key={f} onClick={() => setFilter(f)}
                   className={cn("whitespace-nowrap rounded-md px-3 py-1.5 text-sm", filter === f ? "bg-secondary font-medium" : "text-muted-foreground hover:text-foreground")}>
