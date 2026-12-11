@@ -16,6 +16,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { setupInstall } from "@/hooks/use-install";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { ConfirmHost } from "@/components/ConfirmDialog";
+import { isChunkError, recoverFromChunkError } from "@/lib/chunk-recovery";
 
 // Registered as early as possible: the browser's "installable" event can fire right after load.
 setupInstall();
@@ -45,6 +46,11 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const chunk = isChunkError(error);
+  useEffect(() => {
+    // Part of the app failed to download: fetch fresh copies and reload, once.
+    if (chunk) void recoverFromChunkError(error);
+  }, [chunk, error]);
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -52,11 +58,12 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
           This page didn't load
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          {chunk ? "Part of the app could not be downloaded — check your internet connection and try again." : "Something went wrong on our end. You can try refreshing or head back home."}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
+              if (chunk) { sessionStorage.removeItem("rc-chunk-reload"); return void recoverFromChunkError(error); }
               router.invalidate();
               reset();
             }}
@@ -133,14 +140,12 @@ function RootComponent() {
   useEffect(() => {
     // After a new deploy, a page left open still runs the old code and its files no longer
     // exist; reload once to pick up the new version instead of failing.
-    const onStale = () => {
-      if (sessionStorage.getItem("rc-reloaded") === "1") return;
-      sessionStorage.setItem("rc-reloaded", "1");
-      location.reload();
+    const onStale = (e: Event) => {
+      const err = (e as Event & { payload?: unknown }).payload;
+      void recoverFromChunkError(err ?? "Loading chunk").then((reloading) => { if (reloading) e.preventDefault(); });
     };
     window.addEventListener("vite:preloadError", onStale);
-    const ok = setTimeout(() => sessionStorage.removeItem("rc-reloaded"), 10_000);
-    return () => { window.removeEventListener("vite:preloadError", onStale); clearTimeout(ok); };
+    return () => window.removeEventListener("vite:preloadError", onStale);
   }, []);
 
   useEffect(() => {

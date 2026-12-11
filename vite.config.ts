@@ -37,6 +37,8 @@ export default defineConfig(({ command }) => ({
       routeRules: {
       "/**": { headers: isolation },
       // Hosts such as Vercel stop at the first matching header rule, so assets repeat them.
+      // Hashed file names never change, so real files are cached for a year. Missing ones reach
+      // src/server.ts, which answers a 404 marked no-store.
       "/assets/**": { headers: { ...isolation, "cache-control": "public, max-age=31536000, immutable" } },
     } })] : []),
   ],

@@ -73,6 +73,15 @@ async function health(): Promise<Response> {
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     const path = new URL(request.url).pathname;
+    // Real files in /assets never reach this function (the host serves them directly). A request
+    // that does is for a file that isn't there — answer a plain 404 that must not be cached, or
+    // a browser could keep the "not found" for a year and the app would stay broken.
+    if (path.startsWith("/assets/")) {
+      return withIsolation(new Response("Not found", {
+        status: 404,
+        headers: { "content-type": "text/plain", "cache-control": "no-store, max-age=0", "cdn-cache-control": "no-store" },
+      }));
+    }
     if (path === "/api/health") return withIsolation(await health());
     if (path === "/api/version") {
       return withIsolation(new Response(JSON.stringify({ build: __BUILD_ID__ }), {
