@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  Bell, Building2, Check, Database, Download, Info, KeyRound, Loader2, LogOut, Monitor, Moon, Palette,
+  Bell, Building2, Check, ChevronLeft, ChevronRight, Database, Download, Info, KeyRound, Loader2, LogOut, Monitor, Moon, Palette,
   RefreshCw, School, Send, Shield, Sun, User,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -44,43 +44,70 @@ export const Route = createFileRoute("/_authenticated/settings")({
   component: SettingsPage,
 });
 
+const HINTS: Record<SectionId, string> = {
+  profile: "Name, designation, mobile",
+  account: "Password, sign-in, sessions",
+  appearance: "Light, dark or system theme",
+  attendance: "Default class, minimum %",
+  notifications: "Parent SMS and WhatsApp",
+  institution: "Name and address on reports",
+  data: "Downloads and privacy",
+  about: "Version, updates, repair",
+};
+
 function SettingsPage() {
-  const { section = "profile" } = Route.useSearch();
+  const { section } = Route.useSearch();
   const { data: me } = useMe();
   const sections = SECTIONS.filter((s) => !("admin" in s) || me?.isAdmin);
-  const current = sections.find((s) => s.id === section) ?? sections[0]!;
+  // Computers always show a section (Profile by default). Phones show the list first.
+  const current = sections.find((s) => s.id === section) ?? null;
+  const shown = current ?? sections[0]!;
 
   return (
     <>
-      <div className="mb-6 border-b pb-5">
+      <div className={cn("mb-6 border-b pb-5", current && "hidden md:block")}>
         <h1 className="text-xl font-semibold md:text-2xl">Settings</h1>
         <p className="mt-1 text-sm text-muted-foreground">Manage your profile, preferences and how RollCall works for your institution.</p>
       </div>
-      <div className="grid gap-6 md:grid-cols-[220px_1fr]">
-        <nav aria-label="Settings sections" className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:flex-col md:px-0 [&::-webkit-scrollbar]:hidden">
-          {sections.map((s) => (
-            <Link key={s.id} to="/settings" search={{ section: s.id }} replace
-              className={cn("flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors hover:bg-muted",
-                current.id === s.id ? "bg-muted font-medium text-foreground" : "text-muted-foreground")}>
-              <s.icon className="h-4 w-4" />{s.label}
-            </Link>
-          ))}
+      <div className="grid gap-6 md:grid-cols-[230px_1fr]">
+        {/* Phone: full-width list; computer: side menu */}
+        <nav aria-label="Settings sections" className={cn("md:block", current && "hidden")}>
+          <ul className="overflow-hidden rounded-lg border bg-card md:space-y-0.5 md:overflow-visible md:rounded-none md:border-0 md:bg-transparent">
+            {sections.map((s, i) => (
+              <li key={s.id} className={cn(i > 0 && "border-t md:border-0")}>
+                <Link to="/settings" search={{ section: s.id }} replace={!!current}
+                  className={cn("flex items-center gap-3 px-4 py-3.5 text-sm transition-colors hover:bg-muted md:rounded-md md:px-3 md:py-2",
+                    shown.id === s.id ? "md:bg-muted md:font-medium md:text-foreground" : "md:text-muted-foreground")}>
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-accent text-accent-foreground md:h-auto md:w-auto md:bg-transparent md:text-current"><s.icon className="h-4 w-4" /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium md:font-[inherit]">{s.label}</span>
+                    <span className="block truncate text-xs text-muted-foreground md:hidden">{HINTS[s.id]}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 text-muted-foreground md:hidden" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 px-1 text-center text-xs text-muted-foreground md:hidden">RollCall · version {__BUILD_ID__.slice(0, 7)}</p>
         </nav>
-        <div className="min-w-0 space-y-6">
-          {current.id === "profile" && <ProfileSection />}
-          {current.id === "account" && <AccountSection />}
-          {current.id === "appearance" && <AppearanceSection />}
-          {current.id === "attendance" && <AttendanceSection />}
-          {current.id === "notifications" && <NotificationsSection />}
-          {current.id === "institution" && <InstitutionSection />}
-          {current.id === "data" && <DataSection />}
-          {current.id === "about" && <AboutSection />}
+        <div className={cn("min-w-0 space-y-6", !current && "hidden md:block")}>
+          <Link to="/settings" search={{}} className="-mt-2 mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:hidden">
+            <ChevronLeft className="h-4 w-4" />Settings
+          </Link>
+          <h1 className="text-xl font-semibold md:hidden">{shown.label}</h1>
+          {shown.id === "profile" && <ProfileSection />}
+          {shown.id === "account" && <AccountSection />}
+          {shown.id === "appearance" && <AppearanceSection />}
+          {shown.id === "attendance" && <AttendanceSection />}
+          {shown.id === "notifications" && <NotificationsSection />}
+          {shown.id === "institution" && <InstitutionSection />}
+          {shown.id === "data" && <DataSection />}
+          {shown.id === "about" && <AboutSection />}
         </div>
       </div>
     </>
   );
 }
-
 function Card({ title, description, children, footer }: { title: string; description?: string | undefined; children: ReactNode; footer?: ReactNode }) {
   return (
     <section className="overflow-hidden rounded-lg border bg-card">

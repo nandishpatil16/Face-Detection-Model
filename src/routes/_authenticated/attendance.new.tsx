@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Camera, Check, ImageUp, Loader2, RotateCcw, ScanFace, X } from "lucide-react";
+import { Camera, Check, ImageUp, Loader2, RotateCcw, ScanFace, Video, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useClasses, classLabel , useMe } from "@/hooks/use-session";
 import { PageHeader } from "@/components/PageHeader";
@@ -82,11 +82,17 @@ function TakeAttendance() {
     setFile(f);
     setPreview(URL.createObjectURL(f));
   }
+  // Phones: the phone's own camera app (sharpest photo, autofocus, flash, zoom). Computers: the
+  // in-page camera, since a computer has no camera app to hand the photo back.
+  function takePhoto() {
+    if (isPhone()) camRef.current?.click();
+    else setCameraOpen(true);
+  }
   const closeCamera = useCallback(() => setCameraOpen(false), []);
   const cameraUnavailable = useCallback((reason: string) => {
     setCameraOpen(false);
-    toast.info(`${reason} Opening the phone camera instead.`);
-    camRef.current?.click();
+    if (isPhone()) { toast.info(`${reason} Opening the phone camera instead.`); camRef.current?.click(); }
+    else toast.error(`${reason} Use “Choose from gallery” to pick a saved photo.`);
   }, []);
 
   async function createSession() {
@@ -207,7 +213,7 @@ function TakeAttendance() {
                 <img src={preview} alt="Classroom" className={cn("max-h-[60vh] w-full object-contain transition", step && "opacity-60")} />
                 {!step && (
                   <div className="absolute right-2 top-2 flex gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => setCameraOpen(true)}><RotateCcw className="mr-1.5 h-4 w-4" />Retake</Button>
+                    <Button size="sm" variant="secondary" onClick={takePhoto}><RotateCcw className="mr-1.5 h-4 w-4" />Retake</Button>
                     <Button size="icon" variant="secondary" className="h-9 w-9" aria-label="Remove photo" onClick={() => { setFile(null); setPreview(null); }}><X className="h-4 w-4" /></Button>
                   </div>
                 )}
@@ -231,9 +237,12 @@ function TakeAttendance() {
                 <p className="mt-3 text-sm font-medium">Add a photo of the class</p>
                 <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight.</p>
                 <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-2 sm:grid-cols-2">
-                  <Button className="h-11" onClick={() => setCameraOpen(true)}><Camera className="mr-2 h-4 w-4" />Take photo</Button>
-                  <Button className="h-11" variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-4 w-4" />Upload photo</Button>
+                  <Button className="h-12 text-base sm:h-11 sm:text-sm" onClick={takePhoto}><Camera className="mr-2 h-5 w-5 sm:h-4 sm:w-4" />Take photo</Button>
+                  <Button className="h-12 text-base sm:h-11 sm:text-sm" variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-5 w-5 sm:h-4 sm:w-4" /><span className="sm:hidden">Choose from gallery</span><span className="hidden sm:inline">Upload photo</span></Button>
                 </div>
+                <button type="button" onClick={() => setCameraOpen(true)} className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline sm:hidden">
+                  <Video className="h-3.5 w-3.5" />Camera not opening? Use the in-app camera
+                </button>
               </div>
             )}
             {/* Fallbacks: the phone's own camera app, and the photo gallery */}

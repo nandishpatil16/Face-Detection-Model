@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, BarChart3, Camera, CheckCircle2, ChevronRight, ClipboardList,
   Download, FileSpreadsheet, Minus, Users, X,
@@ -277,7 +277,7 @@ function Kpi({ label, value, hint, icon: Icon, tone, trend }: {
           {trend > 0.05 ? <ArrowUpRight className="h-3.5 w-3.5" /> : trend < -0.05 ? <ArrowDownRight className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
           {Math.abs(trend).toFixed(1)} pts vs last month
         </p>
-      ) : hint && <p className="mt-0.5 truncate text-xs text-muted-foreground">{hint}</p>}
+      ) : hint && <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -285,11 +285,26 @@ function Kpi({ label, value, hint, icon: Icon, tone, trend }: {
 /** Daily attendance % for the last 14 days: one series, so no legend; dashed line = minimum. */
 function TrendChart({ days, min }: { days: { date: string; present: number; total: number; sessions: number; pct: number | null }[]; min: number }) {
   const [hover, setHover] = useState<number | null>(null);
-  const h = 160;
+  const box = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(160);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setH(el.clientWidth < 480 ? 112 : 160));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const hasData = days.some((d) => d.pct != null);
   const hd = hover != null ? days[hover] : null;
+  const withData = days.filter((d) => d.pct != null);
+  const avg = withData.length ? withData.reduce((a, d) => a + d.present, 0) / Math.max(1, withData.reduce((a, d) => a + d.total, 0)) * 100 : null;
   return (
-    <div className="p-4">
+    <div ref={box} className="p-4">
+      {avg != null && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          <span className="tabular text-lg font-semibold text-foreground">{fmtPct(avg)}</span> average over {withData.length} day{withData.length === 1 ? "" : "s"} with classes
+        </p>
+      )}
       <div className="relative" style={{ height: h + 24 }} onMouseLeave={() => setHover(null)}>
         {/* grid: 0 / 50 / 100 */}
         {[0, 50, 100].map((g) => (
@@ -308,6 +323,7 @@ function TrendChart({ days, min }: { days: { date: string; present: number; tota
             </div>
           ))}
         </div>
+        <div className="absolute inset-x-8 border-t border-foreground/30" style={{ top: h }} aria-hidden />
         <div className="absolute inset-x-8 flex gap-[2px]" style={{ top: h + 6 }}>
           {days.map((d, i) => (
             <span key={d.date} className={cn("flex-1 text-center text-[10px] text-muted-foreground", i % 2 === 1 && "hidden sm:block")}>

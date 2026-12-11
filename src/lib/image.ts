@@ -4,7 +4,9 @@ export const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
 
 export function validateImageFile(file: File): string | null {
-  const isImage = file.type.startsWith("image/") || (!file.type && IMAGE_EXT.test(file.name));
+  if (file.size === 0) return "The camera didn't return a photo. Please take it again.";
+  // Some phone cameras hand back a photo with no type or file extension: let the decoder decide.
+  const isImage = file.type.startsWith("image/") || !file.type || IMAGE_EXT.test(file.name);
   if (!isImage) return "Please choose a photo (JPG, PNG, WEBP or HEIC).";
   if (file.size > MAX_UPLOAD_BYTES) return "Photo is larger than 40 MB.";
   return null;

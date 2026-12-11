@@ -46,7 +46,13 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
         if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
         streamRef.current = stream;
         const v = videoRef.current;
-        if (v) { v.srcObject = stream; await v.play().catch(() => {}); }
+        if (v) {
+          v.srcObject = stream;
+          // Only allow the shutter once real frames arrive (some phones start with a black stream).
+          await new Promise<void>((res) => { if (v.readyState >= 2 && v.videoWidth) res(); else { v.onloadeddata = () => res(); setTimeout(res, 4000); } });
+          await v.play().catch(() => {});
+        }
+        if (cancelled) return;
         setReady(true);
       } catch (e) {
         const name = e instanceof DOMException ? e.name : "";

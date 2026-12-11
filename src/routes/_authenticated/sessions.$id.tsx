@@ -4,7 +4,9 @@ import { useServerFn } from "@tanstack/react-start";
 import { matchClassFaces } from "@/lib/recognition.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2 } from "lucide-react";
+import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2, Share2, Copy } from "lucide-react";
+import { FacePhoto } from "@/components/FacePhoto";
+import { niceDate } from "@/lib/report";
 import { supabase } from "@/integrations/supabase/client";
 import { classLabel, useMe } from "@/hooks/use-session";
 import { ParentAlerts, autoSmsEnabled, useSendAbsenceSms, useSmsStatus } from "@/components/ParentAlerts";
@@ -89,6 +91,7 @@ function Review() {
   const nameById = useMemo(() => Object.fromEntries((data?.records ?? []).map((r) => [r.student_id, r.students?.full_name ?? "?"])), [data]);
   const usnById = useMemo(() => Object.fromEntries((data?.records ?? []).map((r) => [r.student_id, r.students?.student_id ?? ""])), [data]);
   const rollById = useMemo(() => Object.fromEntries((data?.records ?? []).map((r) => [r.student_id, r.students?.roll_number ?? ""])), [data]);
+  const people = useMemo(() => Object.fromEntries((data?.records ?? []).map((r) => [r.student_id, { name: r.students?.full_name ?? "?", roll: r.students?.roll_number ?? "", usn: r.students?.student_id ?? "" }])), [data]);
   const counts = useMemo(() => {
     const c = { present: 0, absent: 0, needs_review: 0 } as Record<Status, number>;
     data?.records.forEach((r) => c[r.attendance_status as Status]++);
@@ -194,6 +197,25 @@ function Review() {
     ]);
   }
 
+  function summaryText() {
+    const absent = records.filter((r) => r.attendance_status === "absent");
+    const pct = records.length ? Math.round((counts.present / records.length) * 100) : 0;
+    return [
+      `Attendance - ${session.subject}`,
+      `${session.classes ? classLabel(session.classes) : ""} - ${niceDate(session.attendance_date)}`,
+      `Present: ${counts.present}/${records.length} (${pct}%)`,
+      absent.length ? `Absent (${absent.length}): ${absent.map((r) => `${r.students?.full_name}${r.students?.roll_number ? ` (${r.students.roll_number})` : ""}`).join(", ")}` : "No absentees",
+      counts.needs_review ? `Not yet marked: ${counts.needs_review}` : "",
+    ].filter(Boolean).join("\n");
+  }
+  async function share() {
+    const text = summaryText();
+    if (navigator.share) {
+      try { await navigator.share({ title: `Attendance - ${session.subject}`, text }); return; } catch (e) { if (e instanceof DOMException && e.name === "AbortError") return; }
+    }
+    await navigator.clipboard.writeText(text).then(() => toast.success("Summary copied — paste it in WhatsApp or email."), () => toast.error("Couldn't copy the summary."));
+  }
+
   const visible = records.filter((r) =>
     (filter === "all" || r.attendance_status === filter) &&
     (!q || `${r.students?.full_name} ${r.students?.student_id} ${r.students?.roll_number}`.toLowerCase().includes(q.toLowerCase())));
@@ -212,6 +234,8 @@ function Review() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className="no-print"><MoreHorizontal className="mr-2 h-4 w-4" />Actions</Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={share}><Share2 className="mr-2 h-4 w-4" />Share summary</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => navigator.clipboard.writeText(summaryText()).then(() => toast.success("Summary copied"))}><Copy className="mr-2 h-4 w-4" />Copy summary</DropdownMenuItem>
             <DropdownMenuItem onClick={exportCsv}><Download className="mr-2 h-4 w-4" />Export to Excel (CSV)</DropdownMenuItem>
             <DropdownMenuItem onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print</DropdownMenuItem>
             {!confirmed && <>
@@ -254,24 +278,36 @@ function Review() {
               {showLabels ? <EyeOff className="mr-2 h-4 w-4" /> : <Eye className="mr-2 h-4 w-4" />}{showLabels ? "Hide labels" : "Show labels"}</Button>}
           </div>
           <div className="bg-muted/40 p-3">
-            <div className="relative mx-auto w-fit">
-              <img src={photoUrl} alt="Classroom" className="max-h-[75vh] w-auto rounded" />
-              {showLabels && faces.map((f, i) => {
-                const ok = f.state === "matched" && f.student_id;
-                return (
-                  <button key={i} type="button" disabled={confirmed} onClick={() => setSelectedFace(i)}
-                    aria-label={f.student_id ? nameById[f.student_id] : "Unknown face"}
-                    className={cn("absolute rounded-sm border-2", ok ? "border-success" : "border-warning", selectedFace === i && "outline outline-2 outline-offset-2 outline-ring")}
-                    style={{ left: `${f.box.x * 100}%`, top: `${f.box.y * 100}%`, width: `${f.box.w * 100}%`, height: `${f.box.h * 100}%` }}>
-                    <span className={cn("absolute bottom-full left-1/2 mb-0.5 -translate-x-1/2 whitespace-nowrap rounded-sm px-1 py-px text-[10px] font-semibold leading-tight sm:text-[11px]",
-                      ok ? "bg-success text-success-foreground" : "bg-warning text-warning-foreground")}>
-                      {f.student_id ? [nameById[f.student_id], rollById[f.student_id] && `Roll ${rollById[f.student_id]}`, usnById[f.student_id]].filter(Boolean).join(" · ") : "Unknown"}{f.state === "uncertain" ? " ?" : ""}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <FacePhoto src={photoUrl} faces={faces} people={people} showLabels={showLabels} selected={selectedFace} disabled={confirmed} onSelect={setSelectedFace} />
           </div>
+          {faces.length > 0 && (
+            <details className="no-print group border-t" open={faces.length <= 12}>
+              <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-2.5 text-sm font-medium hover:bg-muted/40">
+                People in this photo ({faces.length})
+                <span className="text-xs font-normal text-muted-foreground group-open:hidden">Show</span>
+                <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">Hide</span>
+              </summary>
+              <ol className="grid gap-px border-t bg-border sm:grid-cols-2 lg:grid-cols-3">
+                {faces.map((f, i) => {
+                  const p = f.student_id ? people[f.student_id] : null;
+                  const ok = f.state === "matched" && !!p;
+                  return (
+                    <li key={i}>
+                      <button type="button" disabled={confirmed} onClick={() => setSelectedFace(i)}
+                        className={cn("flex w-full items-center gap-3 bg-card px-4 py-2 text-left hover:bg-muted/40 disabled:cursor-default disabled:hover:bg-card", selectedFace === i && "bg-accent/50")}>
+                        <span className={cn("grid h-6 w-6 shrink-0 place-items-center rounded text-xs font-bold", ok ? "bg-success text-success-foreground" : "bg-warning text-warning-foreground")}>{i + 1}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{p ? p.name : "Unknown face"}{f.state === "uncertain" ? " (check)" : ""}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{p ? [p.roll && `Roll ${p.roll}`, p.usn].filter(Boolean).join(" · ") : confirmed ? "Not identified" : "Tap to choose who this is"}</span>
+                        </span>
+                        {f.similarity != null && p && <span className="tabular shrink-0 text-xs text-muted-foreground">{f.similarity.toFixed(2)}</span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </details>
+          )}
           {selectedFace !== null && (
             <div ref={pickerRef} className="no-print flex flex-col gap-2 border-t bg-accent/40 px-4 py-3 sm:flex-row sm:items-center">
               <span className="text-sm font-medium">Who is this?</span>
