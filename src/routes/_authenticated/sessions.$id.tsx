@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { matchClassFaces } from "@/lib/recognition.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +53,9 @@ function Review() {
     } finally { setScanning(false); setScanStep(null); }
   }
   const [selectedFace, setSelectedFace] = useState<number | null>(null);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  // Tapping a face opens the "Who is this?" picker under the photo — bring it into view.
+  useEffect(() => { if (selectedFace !== null) pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [selectedFace]);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [showLabels, setShowLabels] = useState(true);
@@ -246,7 +249,7 @@ function Review() {
             </div>
           </div>
           {selectedFace !== null && (
-            <div className="no-print flex flex-col gap-2 border-t px-4 py-3 sm:flex-row sm:items-center">
+            <div ref={pickerRef} className="no-print flex flex-col gap-2 border-t bg-accent/40 px-4 py-3 sm:flex-row sm:items-center">
               <span className="text-sm font-medium">Who is this?</span>
               <Select onValueChange={(v) => assignFace(selectedFace, v === "none" ? null : v)}>
                 <SelectTrigger className="sm:w-72"><SelectValue placeholder="Select student" /></SelectTrigger>
