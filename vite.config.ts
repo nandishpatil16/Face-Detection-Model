@@ -27,7 +27,10 @@ export default defineConfig(({ command }) => ({
       server: { entry: "server" },
     }),
     react(),
-    ...(command === "build" ? [nitro({ preset: process.env["VERCEL"] ? "vercel" : "node-server", routeRules: {
+    ...(command === "build" ? [nitro({ preset: process.env["VERCEL"] ? "vercel" : "node-server",
+      // Run the server next to the Supabase database (Mumbai). Override with the FUNCTION_REGION env var.
+      vercel: { functions: { regions: [process.env["FUNCTION_REGION"] ?? "bom1"] } },
+      routeRules: {
       "/**": { headers: isolation },
       // Hosts such as Vercel stop at the first matching header rule, so assets repeat them.
       "/assets/**": { headers: { ...isolation, "cache-control": "public, max-age=31536000, immutable" } },
