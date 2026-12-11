@@ -120,8 +120,15 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((event) => {
+    // Supabase re-sends SIGNED_IN whenever the tab regains focus; reload data only when the
+    // signed-in user actually changes, not on every tab switch.
+    let currentUser: string | null | undefined;
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      const user = session?.user.id ?? null;
+      if (event === "INITIAL_SESSION") { currentUser = user; return; }
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
+      if (event === "SIGNED_IN" && user === currentUser) return;
+      currentUser = user;
       router.invalidate();
       if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
     });

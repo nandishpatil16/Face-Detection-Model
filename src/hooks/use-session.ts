@@ -5,12 +5,14 @@ export function useMe() {
   return useQuery({
     queryKey: ["me"],
     queryFn: async () => {
-      const { data: u } = await supabase.auth.getUser();
+      const { data: s } = await supabase.auth.getSession();
+      const u = { user: s.session?.user ?? null };
       if (!u.user) return null;
       const { data: roles } = await supabase.from("user_roles").select("role").eq("user_id", u.user.id);
       const list = (roles ?? []).map((r) => r.role);
       return { id: u.user.id, email: u.user.email ?? "", isAdmin: list.includes("admin"), roles: list };
     },
+    staleTime: 5 * 60_000,
   });
 }
 

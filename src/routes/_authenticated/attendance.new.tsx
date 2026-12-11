@@ -50,7 +50,7 @@ function TakeAttendance() {
   }
 
   async function createSession() {
-    const { data: u } = await supabase.auth.getUser();
+    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
     const { data: session, error } = await supabase.from("attendance_sessions")
       .insert({ class_id: classId, subject: subject.trim(), attendance_date: date, teacher_id: u.user!.id }).select().single();
     if (error) {

@@ -12,8 +12,10 @@ import {
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
-    const { data } = await supabase.auth.getUser();
-    if (!data.user) throw redirect({ to: "/auth" });
+    // getSession reads the locally stored session (no network round-trip per page change).
+    // Every data request is still verified by Supabase and row-level security.
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) throw redirect({ to: "/auth" });
   },
   component: Shell,
 });

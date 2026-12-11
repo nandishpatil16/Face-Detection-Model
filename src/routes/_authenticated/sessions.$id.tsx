@@ -94,7 +94,7 @@ function Review() {
   const unknownFaces = faces.filter((f) => !f.student_id).length;
 
   async function setStatus(recordId: string, status: Status) {
-    const { data: u } = await supabase.auth.getUser();
+    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
     const { error } = await supabase.from("attendance_records").update({
       attendance_status: status,
       verification_status: status === "needs_review" ? "unverified" : "verified",
@@ -109,7 +109,7 @@ function Review() {
     const targets = records.filter((r) => r.attendance_status === "needs_review");
     if (!targets.length) return void toast.info("No students need review.");
     if (!confirm(`Mark ${targets.length} student(s) still needing review as ${statusLabel[status]}?`)) return;
-    const { data: u } = await supabase.auth.getUser();
+    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
     const { error } = await supabase.from("attendance_records").update({
       attendance_status: status, verification_status: "verified", verified_by: u.user!.id, verified_at: new Date().toISOString(),
     }).in("id", targets.map((r) => r.id));
