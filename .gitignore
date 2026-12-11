@@ -34,3 +34,4 @@ dist-ssr
 # Local environment (never commit)
 .env
 .claude/
+.vercel

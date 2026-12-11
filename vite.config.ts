@@ -27,7 +27,11 @@ export default defineConfig(({ command }) => ({
       server: { entry: "server" },
     }),
     react(),
-    ...(command === "build" ? [nitro({ preset: "node-server", routeRules: { "/**": { headers: isolation } } })] : []),
+    ...(command === "build" ? [nitro({ preset: process.env["VERCEL"] ? "vercel" : "node-server", routeRules: {
+      "/**": { headers: isolation },
+      // Hosts such as Vercel stop at the first matching header rule, so assets repeat them.
+      "/assets/**": { headers: { ...isolation, "cache-control": "public, max-age=31536000, immutable" } },
+    } })] : []),
   ],
   resolve: {
     dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],
