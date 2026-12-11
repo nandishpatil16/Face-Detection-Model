@@ -91,10 +91,15 @@ function StudentsPage() {
     const payload = {
       ...rest,
       student_id: rest.student_id.trim() || `S-${Date.now().toString(36).toUpperCase()}`,
-      full_name: rest.full_name.trim(),
+      full_name: rest.full_name.trim().replace(/\s+/g, " "),
+      roll_number: rest.roll_number.trim(),
+      department: rest.department.trim(),
+      academic_year: rest.academic_year.trim(),
+      section: rest.section.trim(),
       class_id: rest.class_id || null,
       consent_recorded_at: rest.biometric_consent ? new Date().toISOString() : null,
     };
+    if (!payload.full_name) return void toast.error("Enter the student's name.");
     const prev = id ? students.find((s) => s.id === id) : null;
     const { data: inserted, error } = id
       ? await supabase.from("students").update(payload).eq("id", id)

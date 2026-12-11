@@ -90,6 +90,7 @@ function Reports() {
           <Button variant="outline" disabled={!filtered.length} onClick={() => downloadCsv(`attendance-records-${range.from}-to-${range.to}.csv`, [
             ["Date", "Class", "Subject", "Roll", "Student ID", "Name", "Status"],
             ...[...filtered].sort((a, b) => a.attendance_sessions.attendance_date.localeCompare(b.attendance_sessions.attendance_date) ||
+              a.attendance_sessions.subject.localeCompare(b.attendance_sessions.subject) ||
               (a.students?.roll_number ?? "").localeCompare(b.students?.roll_number ?? "", undefined, { numeric: true }))
               .map((r) => [r.attendance_sessions.attendance_date, classNameById[r.attendance_sessions.class_id] ?? "", r.attendance_sessions.subject,
                 r.students?.roll_number, r.students?.student_id, r.students?.full_name, statusText[r.attendance_status] ?? r.attendance_status]),

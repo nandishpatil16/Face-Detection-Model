@@ -1,12 +1,12 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { matchClassFaces } from "@/lib/recognition.functions";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff } from "lucide-react";
+import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { classLabel } from "@/hooks/use-session";
+import { classLabel, useMe } from "@/hooks/use-session";
 import { EmptyState, StatCard } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,8 @@ type Filter = "all" | Status;
 function Review() {
   const { id } = Route.useParams();
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const { data: me } = useMe();
   const match = useServerFn(matchClassFaces);
   const [scanning, setScanning] = useState(false);
   const [scanStep, setScanStep] = useState<string | null>(null);
@@ -142,6 +144,16 @@ function Review() {
     qc.invalidateQueries({ queryKey: ["session", id] });
   }
 
+  async function deleteSession() {
+    if (!(await confirmAction({ title: `Delete “${session.subject}” on ${session.attendance_date}?`, body: "The attendance marks and the class photo for this session are removed. This can't be undone.", confirmLabel: "Delete session", destructive: true }))) return;
+    if (session.photo_path) await supabase.storage.from("class-photos").remove([session.photo_path]);
+    const { error } = await supabase.from("attendance_sessions").delete().eq("id", id);
+    if (error) return void toast.error(error.message);
+    toast.success("Session deleted");
+    qc.invalidateQueries();
+    navigate({ to: "/dashboard", replace: true });
+  }
+
   async function confirmSave() {
     if (unconfirmed > 0) return void toast.error(`${unconfirmed} student(s) still need your confirmation before saving.`);
     setSaving(true);
@@ -186,6 +198,10 @@ function Review() {
               {photoUrl && <DropdownMenuItem disabled={scanning} onClick={() => rescan(photoUrl)}>Run face recognition again</DropdownMenuItem>}
               <DropdownMenuItem onClick={() => bulk("present")}>Mark all remaining as present</DropdownMenuItem>
               <DropdownMenuItem onClick={() => bulk("absent")}>Mark all remaining as absent</DropdownMenuItem>
+            </>}
+            {me?.isAdmin && <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-destructive" onClick={deleteSession}><Trash2 className="mr-2 h-4 w-4" />Delete session</DropdownMenuItem>
             </>}
           </DropdownMenuContent>
         </DropdownMenu>

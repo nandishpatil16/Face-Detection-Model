@@ -24,7 +24,9 @@ function ClassesPage() {
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    const { error } = await supabase.from("classes").insert(f);
+    const row = { class_name: f.class_name.trim(), section: f.section.trim(), department: f.department.trim(), academic_year: f.academic_year.trim() };
+    if (!row.class_name) return void toast.error("Enter the class name.");
+    const { error } = await supabase.from("classes").insert(row);
     if (error) return void toast.error(error.code === "23505" ? "That class already exists." : error.message);
     toast.success("Class added");
     setF({ class_name: "", section: "", department: "", academic_year: "" });
