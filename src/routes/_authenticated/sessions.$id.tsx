@@ -165,6 +165,7 @@ function Review() {
   }
 
   async function confirmSave() {
+    if (saving) return;
     if (unconfirmed > 0) return void toast.error(`${unconfirmed} student(s) still need your confirmation before saving.`);
     setSaving(true);
     const { error } = await supabase.from("attendance_sessions").update({ status: "confirmed" }).eq("id", id);

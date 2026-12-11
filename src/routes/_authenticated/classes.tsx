@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { confirmAction } from "@/components/ConfirmDialog";
@@ -22,10 +23,20 @@ function ClassesPage() {
   const qc = useQueryClient();
   const [f, setF] = useState({ class_name: "", section: "", department: "", academic_year: "" });
 
+  const busy = useRef(false);
+  const [saving, setSaving] = useState(false);
   async function add(e: React.FormEvent) {
     e.preventDefault();
+    if (busy.current) return;
+    busy.current = true; setSaving(true);
+    try { await doAdd(); } finally { busy.current = false; setSaving(false); }
+  }
+  async function doAdd() {
     const row = { class_name: f.class_name.trim(), section: f.section.trim(), department: f.department.trim(), academic_year: f.academic_year.trim() };
     if (!row.class_name) return void toast.error("Enter the class name.");
+    const norm = (s: string) => s.trim().toLowerCase();
+    if (classes.some((c) => norm(c.class_name) === norm(row.class_name) && norm(c.section) === norm(row.section) && norm(c.academic_year ?? "") === norm(row.academic_year)))
+      return void toast.error("That class and section already exists.");
     const { error } = await supabase.from("classes").insert(row);
     if (error) return void toast.error(error.code === "23505" ? "That class already exists." : error.message);
     toast.success("Class added");
@@ -52,7 +63,7 @@ function ClassesPage() {
               placeholder={{ class_name: "B.Sc CS", section: "A", department: "Computer Science", academic_year: "2nd year" }[k]} />
           </div>
         ))}
-        <Button>Add class</Button>
+        <Button disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Add class</Button>
       </form>
       {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : classes.length === 0 ? (
         <EmptyState title="No classes yet" body="Add your first class above to start enrolling students." />

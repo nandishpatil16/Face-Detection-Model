@@ -15,6 +15,7 @@ import { matchClassFaces } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
 import { syncRoster } from "@/lib/roster";
 import { cn } from "@/lib/utils";
+import { clearPendingPhoto, loadPendingPhoto, savePendingPhoto } from "@/lib/pending-photo";
 
 export const Route = createFileRoute("/_authenticated/attendance/new")({
   head: () => ({ meta: [{ title: "Take attendance — RollCall" }] }),
@@ -74,20 +75,35 @@ function TakeAttendance() {
   // On phones, free the models' memory when leaving this page.
   useEffect(() => () => { if (isPhone()) import("@/lib/face-engine").then((m) => m.disposeEngine()).catch(() => {}); }, []);
 
-  function pick(f: File | undefined) {
-    if (!f) return;
-    const err = validateImageFile(f);
-    if (err) return void toast.error(err);
-    warm();
+  const fileRef = useRef<File | null>(null);
+  function show(f: File) {
+    fileRef.current = f;
     setFile(f);
     setPreview(URL.createObjectURL(f));
   }
-  // Phones: the phone's own camera app (sharpest photo, autofocus, flash, zoom). Computers: the
-  // in-page camera, since a computer has no camera app to hand the photo back.
-  function takePhoto() {
-    if (isPhone()) camRef.current?.click();
-    else setCameraOpen(true);
+  async function pick(f: File | undefined) {
+    if (!f) return;
+    const err = validateImageFile(f);
+    if (err) return void toast.error(err);
+    show(f);
+    // Keep it on the phone first: if the page reloads now, the photo comes back.
+    await savePendingPhoto(f);
+    warm();
   }
+  function removePhoto() { fileRef.current = null; setFile(null); setPreview(null); void clearPendingPhoto(); }
+  // A photo taken before a reload (tab closed in the background, app update) is restored.
+  useEffect(() => {
+    let alive = true;
+    loadPendingPhoto().then((f) => {
+      if (!alive || !f || fileRef.current) return;
+      show(f);
+      toast.info("Your class photo was restored — continue with Analyze photo.");
+    });
+    return () => { alive = false; };
+  }, []);
+  // The camera opens inside the page: leaving for the phone's camera app lets Android close
+  // this tab in the background, and the page reloads without the photo.
+  function takePhoto() { setCameraOpen(true); }
   const closeCamera = useCallback(() => setCameraOpen(false), []);
   const cameraUnavailable = useCallback((reason: string) => {
     setCameraOpen(false);
@@ -120,9 +136,12 @@ function TakeAttendance() {
     return session;
   }
 
+  const running = useRef(false);
   async function start(withPhoto: boolean) {
+    if (running.current) return; // ignore a second tap while starting
     if (!classId) return void toast.error("Choose the class first.");
     if (!subject.trim()) return void toast.error("Enter the subject first.");
+    running.current = true;
     try {
       // Open the photo first: if it can't be read, no empty session is created.
       let img: Awaited<ReturnType<typeof prepareImage>> | null = null;
@@ -161,10 +180,12 @@ function TakeAttendance() {
         try { await upload; } catch (e) { toast.error(e instanceof Error ? e.message : "Photo upload failed."); }
       }
       sessionStorage.removeItem(FORM_KEY);
+      void clearPendingPhoto();
       navigate({ to: "/sessions/$id", params: { id: session.id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
+      running.current = false;
       setStep(null);
     }
   }
@@ -214,7 +235,7 @@ function TakeAttendance() {
                 {!step && (
                   <div className="absolute right-2 top-2 flex gap-2">
                     <Button size="sm" variant="secondary" onClick={takePhoto}><RotateCcw className="mr-1.5 h-4 w-4" />Retake</Button>
-                    <Button size="icon" variant="secondary" className="h-9 w-9" aria-label="Remove photo" onClick={() => { setFile(null); setPreview(null); }}><X className="h-4 w-4" /></Button>
+                    <Button size="icon" variant="secondary" className="h-9 w-9" aria-label="Remove photo" onClick={removePhoto}><X className="h-4 w-4" /></Button>
                   </div>
                 )}
                 {step && (
@@ -240,8 +261,8 @@ function TakeAttendance() {
                   <Button className="h-12 text-base sm:h-11 sm:text-sm" onClick={takePhoto}><Camera className="mr-2 h-5 w-5 sm:h-4 sm:w-4" />Take photo</Button>
                   <Button className="h-12 text-base sm:h-11 sm:text-sm" variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-5 w-5 sm:h-4 sm:w-4" /><span className="sm:hidden">Choose from gallery</span><span className="hidden sm:inline">Upload photo</span></Button>
                 </div>
-                <button type="button" onClick={() => setCameraOpen(true)} className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline sm:hidden">
-                  <Video className="h-3.5 w-3.5" />Camera not opening? Use the in-app camera
+                <button type="button" onClick={() => camRef.current?.click()} className="mt-3 inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline sm:hidden">
+                  <Video className="h-3.5 w-3.5" />Camera not opening? Use the phone's camera app
                 </button>
               </div>
             )}

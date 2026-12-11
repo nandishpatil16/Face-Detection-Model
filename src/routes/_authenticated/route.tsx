@@ -1,10 +1,11 @@
-import { createFileRoute, Outlet, redirect, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, redirect, Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { LayoutDashboard, Camera, Users, School, BarChart3, ScrollText, LogOut, ChevronDown, Shield, Download, Settings, User, Palette, Bell } from "lucide-react";
 import { toast } from "sonner";
 import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
-import { useMe } from "@/hooks/use-session";
+import { classesQuery, studentsQuery, useMe } from "@/hooks/use-session";
 import { Button } from "@/components/ui/button";
 import { Brand } from "@/components/PageHeader";
 import {
@@ -14,13 +15,23 @@ import {
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
-    // getSession reads the locally stored session (no network round-trip per page change).
-    // Every data request is still verified by Supabase and row-level security.
+    // Checked once, then kept up to date by the auth listener below — so a page change never
+    // waits on Supabase (getSession can stall for seconds while it refreshes the token after the
+    // phone wakes up). Every data request is still verified by Supabase and row-level security.
+    if (signedIn === true) return;
     const { data } = await supabase.auth.getSession();
-    if (!data.session) throw redirect({ to: "/auth" });
+    signedIn = !!data.session;
+    if (!signedIn) throw redirect({ to: "/auth" });
   },
   component: Shell,
 });
+
+let signedIn: boolean | null = null;
+if (typeof window !== "undefined") {
+  supabase.auth.onAuthStateChange((event, session) => {
+    signedIn = event === "SIGNED_OUT" ? false : !!session;
+  });
+}
 
 const groups = [
   { label: "Attendance", items: [
@@ -34,7 +45,7 @@ const groups = [
   ] },
 ] as const;
 
-const linkCls = "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent";
+const linkCls = "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent active:bg-sidebar-accent";
 const activeCls = { className: "bg-sidebar-accent font-medium text-sidebar-accent-foreground" };
 
 function Shell() {
@@ -42,6 +53,23 @@ function Shell() {
   const app = useInstall();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
+  const pending = useRouterState({ select: (s) => s.status === "pending" });
+
+  // Once the first page is up, quietly fetch every other page and the common data, so later
+  // taps open instantly even on a slow phone connection.
+  useEffect(() => {
+    const idle = (cb: () => void) => ("requestIdleCallback" in window ? window.requestIdleCallback(cb, { timeout: 3000 }) : globalThis.setTimeout(cb, 1200));
+    const id = idle(() => {
+      for (const to of ["/dashboard", "/students", "/classes", "/reports", "/attendance/new", "/settings"] as const) {
+        router.preloadRoute({ to }).catch(() => {});
+      }
+      void qc.prefetchQuery({ ...classesQuery, staleTime: 60_000 });
+      void qc.prefetchQuery({ ...studentsQuery, staleTime: 60_000 });
+    });
+    return () => { if ("cancelIdleCallback" in window) window.cancelIdleCallback(id as number); else clearTimeout(id as number); };
+  }, [router, qc]);
+
   async function signOut() {
     await qc.cancelQueries();
     qc.clear();
@@ -88,7 +116,9 @@ function Shell() {
   );
 
   return (
-    <div className="min-h-screen bg-background md:pl-56">
+    <div className="min-h-screen overflow-x-clip bg-background md:pl-56">
+      {/* Thin loading bar while a page is opening */}
+      <div aria-hidden className={`no-print fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-primary transition-[transform,opacity] duration-300 ${pending ? "scale-x-75 opacity-100" : "scale-x-100 opacity-0"}`} />
       <aside className="no-print fixed inset-y-0 left-0 hidden w-56 flex-col border-r bg-sidebar md:flex">
         <div className="flex h-14 items-center border-b px-4"><Brand /></div>
         <nav className="flex-1 space-y-6 p-3">
@@ -121,7 +151,7 @@ function Shell() {
         </div>
       </aside>
 
-      <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 md:px-8">
+      <header className="no-print gpu-layer sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 md:px-8">
         <Brand className="md:hidden" />
         <div className="hidden md:block" />
         <div className="flex items-center gap-2">
@@ -134,10 +164,10 @@ function Shell() {
         <div className="mx-auto max-w-6xl"><Outlet /></div>
       </main>
 
-      <nav className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav className="no-print gpu-layer fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-card pb-[env(safe-area-inset-bottom)] md:hidden">
         {[groups[0].items[0], groups[1].items[0]].map((n) => <MobileLink key={n.to} {...n} />)}
         <Link to="/attendance/new" className="flex items-center justify-center" aria-label="Take attendance">
-          <span className="-mt-5 grid h-12 w-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-md"><Camera className="h-5 w-5" /></span>
+          <span className="-mt-5 grid h-12 w-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-md transition-transform duration-100 active:scale-90"><Camera className="h-5 w-5" /></span>
         </Link>
         {[groups[1].items[1], groups[0].items[2]].map((n) => <MobileLink key={n.to} {...n} />)}
       </nav>
@@ -147,7 +177,7 @@ function Shell() {
 
 function MobileLink({ to, label, icon: Icon }: { to: string; label: string; icon: typeof Camera }) {
   return (
-    <Link to={to} className="flex flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground" activeProps={{ className: "text-primary font-medium" }}>
+    <Link to={to} className="flex select-none flex-col items-center gap-0.5 py-2 text-[11px] text-muted-foreground transition-[color,transform] duration-100 active:scale-90 active:text-primary" activeProps={{ className: "text-primary font-medium" }}>
       <Icon className="h-5 w-5" />{label}
     </Link>
   );

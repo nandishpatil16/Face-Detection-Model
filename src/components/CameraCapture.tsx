@@ -2,7 +2,8 @@
 // the background, and Android often closes the tab to free memory — the page then reloads and
 // the photo is lost. Taking the picture inside the page avoids that entirely.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Check, Loader2, RefreshCw, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type Props = {
@@ -11,18 +12,26 @@ type Props = {
   onCapture: (file: File) => void;
   /** Called when the camera can't be used in the page (no permission, no camera, old browser). */
   onUnavailable: (reason: string) => void;
+  /** Which camera to start with. */
+  initialFacing?: "environment" | "user";
+  /** Short tip shown above the viewfinder. */
+  hint?: string;
 };
 
 type ImageCaptureLike = { takePhoto: () => Promise<Blob> };
 declare global { interface Window { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike } }
 
-export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props) {
+export function CameraCapture({ open, onClose, onCapture, onUnavailable, initialFacing = "environment", hint = "Fit every row of students in the frame" }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const [facing, setFacing] = useState<"environment" | "user">("environment");
+  const [facing, setFacing] = useState<"environment" | "user">(initialFacing);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState(false);
+  // The photo just taken, shown for review before it is used.
+  const [shot, setShot] = useState<{ file: File; url: string } | null>(null);
+  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
+  useEffect(() => { if (!open) setShot(null); }, [open]);
   // Keep the latest callback without restarting the camera when the parent re-renders.
   const unavailableRef = useRef(onUnavailable);
   unavailableRef.current = onUnavailable;
@@ -34,7 +43,7 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || shot) return;
     let cancelled = false;
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) return unavailableRef.current("This browser can't open the camera inside the page.");
@@ -62,7 +71,7 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
       }
     })();
     return () => { cancelled = true; stop(); };
-  }, [open, facing, stop]);
+  }, [open, facing, stop, shot]);
 
   // Back button / Escape closes the camera.
   useEffect(() => {
@@ -100,7 +109,8 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
       }
       if (!blob || blob.size === 0) throw new Error("capture failed");
       stop();
-      onCapture(new File([blob], `class-${Date.now()}.jpg`, { type: blob.type || "image/jpeg" }));
+      const file = new File([blob], `class-${Date.now()}.jpg`, { type: blob.type || "image/jpeg" });
+      setShot({ file, url: URL.createObjectURL(file) });
     } catch {
       onUnavailable("The photo couldn't be taken. Try again, or use Upload photo.");
     } finally {
@@ -108,12 +118,30 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
     }
   }
 
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-[60] flex flex-col bg-black text-white" role="dialog" aria-label="Camera">
+  if (!open || typeof document === "undefined") return null;
+  // Rendered at the top of the page (not inside a pop-up form, which would clip it), and
+  // clickable even while a pop-up has made the rest of the page inert.
+  const layer = "fixed inset-0 z-[100] flex flex-col bg-black text-white";
+  if (shot) return createPortal(
+    <div data-camera className={layer} style={{ pointerEvents: "auto" }} role="dialog" aria-label="Review photo">
+      <div className="flex items-center justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <p className="text-sm text-white/80">Can you see every student's face?</p>
+      </div>
+      <div className="relative min-h-0 flex-1"><img src={shot.url} alt="Photo just taken" className="h-full w-full object-contain" /></div>
+      <div className="grid grid-cols-2 gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <Button variant="outline" className="h-12 border-white/30 bg-transparent text-base text-white hover:bg-white/10 hover:text-white" onClick={() => setShot(null)}>
+          <RotateCcw className="mr-2 h-5 w-5" />Retake
+        </Button>
+        <Button className="h-12 text-base" onClick={() => onCapture(shot.file)}><Check className="mr-2 h-5 w-5" />Use photo</Button>
+      </div>
+    </div>,
+    document.body,
+  );
+  return createPortal(
+    <div data-camera className={layer} style={{ pointerEvents: "auto" }} role="dialog" aria-label="Camera">
       <div className="flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <Button variant="ghost" size="icon" className="text-white hover:bg-white/10 hover:text-white" aria-label="Close camera" onClick={onClose}><X className="h-6 w-6" /></Button>
-        <p className="text-sm text-white/80">Fit every row of students in the frame</p>
+        <p className="text-center text-sm text-white/80">{hint}</p>
         <Button variant="ghost" size="icon" className="text-white hover:bg-white/10 hover:text-white" aria-label="Switch camera"
           onClick={() => { stop(); setFacing((f) => (f === "environment" ? "user" : "environment")); }}><RefreshCw className="h-5 w-5" /></Button>
       </div>
@@ -132,6 +160,7 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props
           <span className="block h-14 w-14 rounded-full bg-white" />
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

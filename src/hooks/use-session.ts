@@ -26,16 +26,26 @@ export function useMe() {
   });
 }
 
+export const classesQuery = {
+  queryKey: ["classes"],
+  queryFn: async () => {
+    const { data, error } = await supabase.from("classes").select("*").order("class_name");
+    if (error) throw error;
+    return data;
+  },
+};
 export function useClasses() {
-  return useQuery({
-    queryKey: ["classes"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("classes").select("*").order("class_name");
-      if (error) throw error;
-      return data;
-    },
-  });
+  return useQuery(classesQuery);
 }
+
+export const studentsQuery = {
+  queryKey: ["students"],
+  queryFn: async () => {
+    const { data, error } = await supabase.from("students").select("*").order("roll_number").order("full_name");
+    if (error) throw error;
+    return data;
+  },
+};
 
 export function classLabel(c: { class_name: string; section: string; academic_year?: string }) {
   return [c.class_name, c.section && `Sec ${c.section}`, c.academic_year].filter(Boolean).join(" · ");

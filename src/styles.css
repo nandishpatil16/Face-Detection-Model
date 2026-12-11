@@ -151,11 +151,31 @@
     border-color: var(--color-border);
   }
 
+  /* App feel on phones: no pinch/double-tap zoom, no tap delay, no grey tap flash, no sideways
+     wobble from anything a few pixels too wide. */
+  html {
+    touch-action: pan-x pan-y;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    overflow-x: clip;
+  }
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
+    overflow-x: clip;
+    overscroll-behavior-x: none;
   }
+  a, button, [role="button"], [role="tab"], [role="radio"], [role="switch"], label, summary, input, select, textarea {
+    touch-action: manipulation;
+  }
+  /* iPhone zooms into any field with text under 16px — keep fields at 16px on phones. */
+  @media (max-width: 767px) {
+    input, select, textarea { font-size: 16px !important; }
+  }
+  /* Fixed bars get their own layer so they stay put while the page scrolls. */
+  .gpu-layer { transform: translateZ(0); will-change: transform; backface-visibility: hidden; contain: layout paint; }
   h1, h2, h3 { letter-spacing: -0.01em; }
   .tabular { font-variant-numeric: tabular-nums; }
   @media print {

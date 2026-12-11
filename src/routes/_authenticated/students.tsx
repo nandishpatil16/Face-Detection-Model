@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Pencil, Trash2, ScanFace, Download, Plus, MoreHorizontal, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { useClasses, useMe, classLabel } from "@/hooks/use-session";
+import { useClasses, useMe, classLabel , studentsQuery } from "@/hooks/use-session";
 import { PageHeader, EmptyState } from "@/components/PageHeader";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -73,22 +73,24 @@ function StudentsPage() {
   const delEmb = useServerFn(deleteEmbeddings);
   const { data: counts = {} } = useQuery({ queryKey: ["emb-counts"], queryFn: () => countsFn() });
 
-  const { data: students = [], isLoading } = useQuery({
-    queryKey: ["students"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("students").select("*").order("roll_number").order("full_name");
-      if (error) throw error;
-      return data;
-    },
-  });
+  const { data: students = [], isLoading } = useQuery(studentsQuery);
   const filtered = useMemo(() => students.filter((s) =>
     (classFilter === "all" || s.class_id === classFilter) &&
     (!q || `${s.full_name} ${s.student_id} ${s.roll_number}`.toLowerCase().includes(q.toLowerCase()))), [students, classFilter, q]);
   const classMap = Object.fromEntries(classes.map((c) => [c.id, c]));
 
+  const savingRef = useRef(false);
+  const [saving, setSaving] = useState(false);
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!editing || photoStatus?.busy) return;
+    // A second tap while the first save is still running is ignored (no duplicate students).
+    if (!editing || photoStatus?.busy || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try { await doSave(); } finally { savingRef.current = false; setSaving(false); }
+  }
+  async function doSave() {
+    if (!editing) return;
     const { id, ...rest } = editing;
     const payload = {
       ...rest,
@@ -107,6 +109,15 @@ function StudentsPage() {
     const badPhone = phoneError(payload.phone) ? "Student mobile" : phoneError(payload.parent_phone) ? "Parent mobile" : null;
     if (badPhone) return void toast.error(`${badPhone}: enter a 10-digit mobile number.`);
     const prev = id ? students.find((s) => s.id === id) : null;
+    if (!id) {
+      const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+      const twin = students.find((s) => norm(s.full_name) === norm(payload.full_name) && (s.class_id ?? null) === payload.class_id);
+      if (twin && !(await confirmAction({
+        title: `${twin.full_name} is already in this class`,
+        body: `There is already a student with this name${twin.roll_number ? ` (roll ${twin.roll_number})` : ""}. Add another student with the same name?`,
+        confirmLabel: "Add anyway",
+      }))) return;
+    }
     const { data: inserted, error } = id
       ? await supabase.from("students").update(payload).eq("id", id)
       : await supabase.from("students").insert(payload).select("id").single();
@@ -197,7 +208,7 @@ function StudentsPage() {
       )}
 
       <Dialog open={!!editing} onOpenChange={(o) => { if (!o) openEditor(null); }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-h-[90vh] overflow-y-auto" {...keepOpenWhileCamera}>
           <DialogHeader><DialogTitle>{editing?.id ? "Edit student" : "Add student"}</DialogTitle></DialogHeader>
           {editing && (
             <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
@@ -237,8 +248,9 @@ function StudentsPage() {
                   )}
                 </div>
               )}
-              <Button className="sm:col-span-2" disabled={!!photoStatus?.busy}>
-                {photoStatus?.busy ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Analyzing photo — please wait</> : "Save"}
+              <Button className="h-11 sm:col-span-2" disabled={!!photoStatus?.busy || saving}>
+                {photoStatus?.busy ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Analyzing photo — please wait</>
+                  : saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : "Save"}
               </Button>
             </form>
           )}
@@ -275,7 +287,7 @@ function EnrollDialog({ student, onClose }: { student: Student | null; onClose: 
   }
   return (
     <Dialog open={!!student} onOpenChange={(o) => { if (!o) { setResults([]); onClose(); } }}>
-      <DialogContent>
+      <DialogContent {...keepOpenWhileCamera}>
         <DialogHeader>
           <DialogTitle>Reference photos</DialogTitle>
           <DialogDescription>{student?.full_name} — add 2–5 clear, front-facing photos with only this student. Each photo is converted to a face template on this device; the photo itself is not stored.</DialogDescription>
@@ -294,3 +306,12 @@ function EnrollDialog({ student, onClose }: { student: Student | null; onClose: 
     </Dialog>
   );
 }
+
+// Taps and the Back/Escape key inside the full-screen camera must not close the form underneath.
+const cameraIsOpen = () => !!document.querySelector("[data-camera]");
+const keepOpenWhileCamera = {
+  onPointerDownOutside: (e: Event) => { if (cameraIsOpen()) e.preventDefault(); },
+  onInteractOutside: (e: Event) => { if (cameraIsOpen()) e.preventDefault(); },
+  onFocusOutside: (e: Event) => { if (cameraIsOpen()) e.preventDefault(); },
+  onEscapeKeyDown: (e: KeyboardEvent) => { if (cameraIsOpen()) e.preventDefault(); },
+};
