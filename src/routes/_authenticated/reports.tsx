@@ -1,17 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Printer } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, Loader2, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useClasses, classLabel } from "@/hooks/use-session";
-import { PageHeader, EmptyState } from "@/components/PageHeader";
+import { EmptyState, StatCard } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadCsv } from "@/lib/csv";
+import { buildReport, isoDate, LOW_ATTENDANCE, niceDate, periodLabel, periodRange, shiftAnchor, type Period, type ReportRecord } from "@/lib/report";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/reports")({
@@ -19,32 +21,43 @@ export const Route = createFileRoute("/_authenticated/reports")({
   component: Reports,
 });
 
-// Local calendar date (toISOString is UTC and gives the wrong day early in the morning in India).
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const statusText: Record<string, string> = { present: "Present", absent: "Absent", needs_review: "Needs review" };
-function rangeFor(p: string) {
-  const end = new Date();
-  const start = new Date();
-  if (p === "weekly") start.setDate(end.getDate() - 6);
-  if (p === "monthly") start.setDate(1);
-  return { from: iso(start), to: iso(end) };
+const periods: { value: Period; label: string }[] = [
+  { value: "day", label: "Day" }, { value: "week", label: "Week" }, { value: "month", label: "Month" }, { value: "custom", label: "From – to" },
+];
+
+function Pct({ value }: { value: number }) {
+  const low = value < LOW_ATTENDANCE;
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted sm:block">
+        <div className={cn("h-full", low ? "bg-destructive" : "bg-success")} style={{ width: `${Math.min(100, value)}%` }} />
+      </div>
+      <span className={cn("tabular w-12 text-right text-sm font-semibold", low && "text-destructive")}>{value.toFixed(1)}%</span>
+    </div>
+  );
 }
 
 function Reports() {
   const { data: classes = [] } = useClasses();
-  const [period, setPeriod] = useState("monthly");
-  const [range, setRange] = useState(rangeFor("monthly"));
+  const today = isoDate(new Date());
+  const [period, setPeriod] = useState<Period>("month");
+  const [anchor, setAnchor] = useState(today);
+  const [custom, setCustom] = useState(() => periodRange("month", today));
   const [classId, setClassId] = useState("all");
-  const [subject, setSubject] = useState("");
+  const [subject, setSubject] = useState("all");
   const [student, setStudent] = useState("");
+  const [exporting, setExporting] = useState(false);
 
-  const { data: rows = [], isLoading } = useQuery({
+  const range = period === "custom" ? custom : periodRange(period, anchor);
+  const validRange = range.from <= range.to;
+
+  const { data: rows = [], isLoading, isFetching } = useQuery({
     queryKey: ["report", range, classId],
+    enabled: validRange,
     queryFn: async () => {
-      // Supabase returns at most 1000 rows per request: read page by page so big classes and
-      // long ranges are never silently cut short.
+      // Supabase returns at most 1000 rows per request: read page by page.
       const PAGE = 1000;
-      const all = [];
+      const all: ReportRecord[] = [];
       for (let from = 0; ; from += PAGE) {
         let qy = supabase.from("attendance_records")
           .select("id, attendance_status, students(id, full_name, student_id, roll_number), attendance_sessions!inner(id, subject, attendance_date, status, class_id)")
@@ -54,96 +67,235 @@ function Reports() {
         if (classId !== "all") qy = qy.eq("attendance_sessions.class_id", classId);
         const { data, error } = await qy.order("id").range(from, from + PAGE - 1);
         if (error) throw error;
-        all.push(...data);
+        for (const r of data) {
+          if (!r.students) continue;
+          all.push({
+            status: r.attendance_status,
+            session: { id: r.attendance_sessions.id, subject: r.attendance_sessions.subject.trim(), date: r.attendance_sessions.attendance_date, classId: r.attendance_sessions.class_id },
+            student: { id: r.students.id, name: r.students.full_name, usn: r.students.student_id, roll: r.students.roll_number ?? "" },
+          });
+        }
         if (data.length < PAGE) break;
       }
       return all;
     },
   });
 
-  const filtered = rows.filter((r) =>
-    (!subject || r.attendance_sessions.subject.toLowerCase().includes(subject.toLowerCase())) &&
-    (!student || `${r.students?.full_name} ${r.students?.student_id}`.toLowerCase().includes(student.toLowerCase())));
+  const allSubjects = useMemo(() => [...new Set(rows.map((r) => r.session.subject))].sort((a, b) => a.localeCompare(b)), [rows]);
+  const subjectFilter = subject !== "all" && allSubjects.includes(subject) ? subject : "all";
+  const report = useMemo(() => {
+    const q = student.trim().toLowerCase();
+    return buildReport(rows.filter((r) =>
+      (subjectFilter === "all" || r.session.subject === subjectFilter) &&
+      (!q || `${r.student.name} ${r.student.usn} ${r.student.roll}`.toLowerCase().includes(q))));
+  }, [rows, subjectFilter, student]);
 
-  const perStudent = useMemo(() => {
-    const m = new Map<string, { name: string; sid: string; roll: string; present: number; total: number }>();
-    for (const r of filtered) {
-      if (!r.students) continue;
-      const e = m.get(r.students.id) ?? { name: r.students.full_name, sid: r.students.student_id, roll: r.students.roll_number ?? "", present: 0, total: 0 };
-      e.total++;
-      if (r.attendance_status === "present") e.present++;
-      m.set(r.students.id, e);
+  const classOf = (id: string) => { const c = classes.find((x) => x.id === id); return c ? classLabel(c) : ""; };
+  const className = classId === "all" ? "All classes" : classOf(classId);
+  const periodText = periodLabel(period, range);
+  const subjectText = subjectFilter === "all" ? "All subjects" : subjectFilter;
+  const fileBase = `Attendance ${className} ${range.from === range.to ? range.from : `${range.from} to ${range.to}`}`.replace(/[\\/:*?"<>|·]+/g, "-").replace(/\s+/g, " ");
+  const hasData = report.students.length > 0;
+
+  async function downloadExcel() {
+    setExporting(true);
+    try {
+      const { downloadReportXlsx } = await import("@/lib/report-xlsx");
+      await downloadReportXlsx(report, { title: "Attendance Report", className, periodText, subject: subjectText, classOf, allClasses: classId === "all" }, `${fileBase}.xlsx`);
+      toast.success("Excel report downloaded.");
+    } catch (e) {
+      toast.error(`Could not create the Excel file${e instanceof Error ? ` (${e.message})` : ""}.`);
+    } finally {
+      setExporting(false);
     }
-    return [...m.values()].sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }) || a.name.localeCompare(b.name));
-  }, [filtered]);
-  const sessions = new Set(filtered.map((r) => r.attendance_sessions.id)).size;
-  const classNameById = Object.fromEntries(classes.map((c) => [c.id, classLabel(c)]));
+  }
+
+  function downloadSummaryCsv() {
+    downloadCsv(`${fileBase}.csv`, [
+      ["Roll No", "USN", "Student name", ...(classId === "all" ? ["Class"] : []), ...report.subjects.map((s) => `${s} (attended/held)`), "Attended", "Missed", "Total", "Attendance %"],
+      ...report.students.map((s) => [s.roll, s.usn, s.name, ...(classId === "all" ? [classOf(s.classId)] : []),
+        ...report.subjects.map((sub) => (s.bySubject[sub] ? `${s.bySubject[sub]!.present}/${s.bySubject[sub]!.total}` : "")),
+        s.present, s.total - s.present, s.total, `${s.pct.toFixed(1)}%`]),
+    ]);
+  }
 
   return (
     <>
-      <PageHeader title="Attendance reports" description={`Confirmed sessions only · ${range.from} to ${range.to}`}
-        actions={<>
-          <Button variant="outline" disabled={!perStudent.length} onClick={() => downloadCsv(`attendance-summary-${range.from}-to-${range.to}.csv`, [
-            ["Roll", "Student ID", "Name", "Present", "Absent", "Sessions", "Percentage"],
-            ...perStudent.map((s) => [s.roll, s.sid, s.name, s.present, s.total - s.present, s.total, ((s.present / s.total) * 100).toFixed(1) + "%"]),
-          ])}><Download className="mr-2 h-4 w-4" />Summary (Excel)</Button>
-          <Button variant="outline" disabled={!filtered.length} onClick={() => downloadCsv(`attendance-records-${range.from}-to-${range.to}.csv`, [
-            ["Date", "Class", "Subject", "Roll", "Student ID", "Name", "Status"],
-            ...[...filtered].sort((a, b) => a.attendance_sessions.attendance_date.localeCompare(b.attendance_sessions.attendance_date) ||
-              a.attendance_sessions.subject.localeCompare(b.attendance_sessions.subject) ||
-              (a.students?.roll_number ?? "").localeCompare(b.students?.roll_number ?? "", undefined, { numeric: true }))
-              .map((r) => [r.attendance_sessions.attendance_date, classNameById[r.attendance_sessions.class_id] ?? "", r.attendance_sessions.subject,
-                r.students?.roll_number, r.students?.student_id, r.students?.full_name, statusText[r.attendance_status] ?? r.attendance_status]),
-          ])}><Download className="mr-2 h-4 w-4" />All records (Excel)</Button>
-          <Button variant="outline" onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print</Button>
-        </>} />
+      {/* Print-only letterhead */}
+      <div className="print-only mb-4 hidden border-b pb-3">
+        <h1 className="text-xl font-bold">Attendance Report</h1>
+        <p className="text-sm">{className} · {subjectText} · {periodText}</p>
+      </div>
 
-      <div className="no-print mb-6 space-y-4 rounded-xl border bg-card p-4">
-        <Tabs value={period} onValueChange={(p) => { setPeriod(p); if (p !== "custom") setRange(rangeFor(p)); }}>
-          <TabsList><TabsTrigger value="daily">Daily</TabsTrigger><TabsTrigger value="weekly">Weekly</TabsTrigger>
-            <TabsTrigger value="monthly">Monthly</TabsTrigger><TabsTrigger value="custom">Custom</TabsTrigger></TabsList>
-        </Tabs>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="space-y-1.5"><Label>From</Label><Input type="date" value={range.from} onChange={(e) => { setPeriod("custom"); setRange({ ...range, from: e.target.value }); }} /></div>
-          <div className="space-y-1.5"><Label>To</Label><Input type="date" value={range.to} onChange={(e) => { setPeriod("custom"); setRange({ ...range, to: e.target.value }); }} /></div>
+      <div className="no-print mb-6 flex flex-col gap-3 border-b pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold md:text-2xl">Attendance reports</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{className} · {subjectText} · {periodText}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={downloadExcel} disabled={!hasData || exporting}>
+            {exporting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-2 h-4 w-4" />}Download Excel
+          </Button>
+          <Button variant="outline" onClick={downloadSummaryCsv} disabled={!hasData}><Download className="mr-2 h-4 w-4" />CSV</Button>
+          <Button variant="outline" onClick={() => window.print()} disabled={!hasData}><Printer className="mr-2 h-4 w-4" />Print / PDF</Button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <section className="no-print mb-6 rounded-lg border bg-card">
+        <div className="flex flex-col gap-3 border-b p-3 sm:flex-row sm:items-center sm:justify-between">
+          <Tabs value={period} onValueChange={(p) => setPeriod(p as Period)}>
+            <TabsList className="grid w-full grid-cols-4 sm:w-auto">
+              {periods.map((p) => <TabsTrigger key={p.value} value={p.value}>{p.label}</TabsTrigger>)}
+            </TabsList>
+          </Tabs>
+          {period !== "custom" ? (
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => setAnchor(shiftAnchor(period, anchor, -1))}><ChevronLeft className="h-4 w-4" /></Button>
+              {period === "month"
+                ? <Input type="month" aria-label="Month" className="w-44" value={anchor.slice(0, 7)} onChange={(e) => e.target.value && setAnchor(`${e.target.value}-01`)} />
+                : <Input type="date" aria-label={period === "week" ? "Any day in the week" : "Date"} className="w-44" value={anchor} onChange={(e) => e.target.value && setAnchor(e.target.value)} />}
+              <Button variant="ghost" size="icon" aria-label="Next" onClick={() => setAnchor(shiftAnchor(period, anchor, 1))}><ChevronRight className="h-4 w-4" /></Button>
+              <Button variant="outline" size="sm" className="ml-1" onClick={() => setAnchor(today)}>Today</Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1"><Label htmlFor="from" className="text-xs">From</Label><Input id="from" type="date" value={custom.from} onChange={(e) => e.target.value && setCustom({ ...custom, from: e.target.value })} /></div>
+              <div className="space-y-1"><Label htmlFor="to" className="text-xs">To</Label><Input id="to" type="date" value={custom.to} onChange={(e) => e.target.value && setCustom({ ...custom, to: e.target.value })} /></div>
+            </div>
+          )}
+        </div>
+        <div className="grid gap-3 p-3 sm:grid-cols-3">
           <div className="space-y-1.5"><Label>Class & section</Label>
             <Select value={classId} onValueChange={setClassId}><SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="all">All classes</SelectItem>{classes.map((c) => <SelectItem key={c.id} value={c.id}>{classLabel(c)}</SelectItem>)}</SelectContent>
             </Select></div>
-          <div className="space-y-1.5"><Label>Subject</Label><Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Any" /></div>
-          <div className="space-y-1.5"><Label>Student</Label><Input value={student} onChange={(e) => setStudent(e.target.value)} placeholder="Name or ID" /></div>
+          <div className="space-y-1.5"><Label>Subject</Label>
+            <Select value={subjectFilter} onValueChange={setSubject}><SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">All subjects</SelectItem>{allSubjects.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
+            </Select></div>
+          <div className="space-y-1.5"><Label htmlFor="stu">Student</Label><Input id="stu" value={student} onChange={(e) => setStudent(e.target.value)} placeholder="Name, USN or roll" /></div>
         </div>
+        {!validRange && <p className="border-t px-3 py-2 text-sm text-destructive">The “From” date must be on or before the “To” date.</p>}
+      </section>
+
+      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <StatCard label="Classes held" value={report.sessions.length} hint={`${report.subjects.length} subject${report.subjects.length === 1 ? "" : "s"}`} />
+        <StatCard label="Students" value={report.students.length} />
+        <StatCard label="Average attendance" tone={report.average >= LOW_ATTENDANCE ? "success" : "warning"} value={hasData ? `${report.average.toFixed(1)}%` : "–"} />
+        <StatCard label={`Below ${LOW_ATTENDANCE}%`} tone="destructive" value={report.below} hint="students" />
       </div>
 
-      <p className="mb-3 text-sm text-muted-foreground">{sessions} session(s), {perStudent.length} student(s)</p>
-      {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : perStudent.length === 0 ? (
-        <EmptyState title="No confirmed attendance in this range" body="Confirm a session or widen the filters." />
+      {isLoading || (isFetching && !hasData) ? (
+        <p className="flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading report…</p>
+      ) : !hasData ? (
+        <EmptyState title="No confirmed attendance for this selection" body="Pick another date, week or class — only sessions you have confirmed and saved are counted." />
       ) : (
-        <div className="overflow-x-auto rounded-xl border bg-card">
-          <Table>
-            <TableHeader><TableRow><TableHead>Roll</TableHead><TableHead>Name</TableHead><TableHead>Student ID</TableHead>
-              <TableHead className="text-right">Present</TableHead><TableHead className="text-right">Sessions</TableHead><TableHead className="w-48">Attendance</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {perStudent.map((s) => {
-                const pct = (s.present / s.total) * 100;
-                return (
-                  <TableRow key={s.sid}>
-                    <TableCell>{s.roll || "—"}</TableCell><TableCell className="font-medium">{s.name}</TableCell><TableCell>{s.sid}</TableCell>
-                    <TableCell className="text-right">{s.present}</TableCell><TableCell className="text-right">{s.total}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-                          <div className={cn("h-full", pct >= 75 ? "bg-success" : "bg-warning")} style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="w-12 text-right text-xs font-medium">{pct.toFixed(0)}%</span>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <Tabs defaultValue="students">
+          <TabsList className="no-print mb-3">
+            <TabsTrigger value="students">Students</TabsTrigger>
+            <TabsTrigger value="subjects">Subjects</TabsTrigger>
+            <TabsTrigger value="register">Register</TabsTrigger>
+            <TabsTrigger value="days">Day-wise</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="students">
+            <div className="overflow-x-auto rounded-lg border bg-card">
+              <Table>
+                <TableHeader><TableRow>
+                  <TableHead className="w-14">Roll</TableHead><TableHead>Student</TableHead>
+                  {classId === "all" && <TableHead className="hidden lg:table-cell">Class</TableHead>}
+                  {report.subjects.map((s) => <TableHead key={s} className="hidden whitespace-nowrap text-center md:table-cell">{s}</TableHead>)}
+                  <TableHead className="text-center">Attended</TableHead><TableHead className="text-right">Attendance</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  {report.students.map((s) => (
+                    <TableRow key={s.id} className={cn(s.pct < LOW_ATTENDANCE && "bg-destructive/5")}>
+                      <TableCell className="tabular">{s.roll || "—"}</TableCell>
+                      <TableCell><p className="font-medium leading-tight">{s.name}</p><p className="text-xs text-muted-foreground">{s.usn}</p></TableCell>
+                      {classId === "all" && <TableCell className="hidden lg:table-cell">{classOf(s.classId)}</TableCell>}
+                      {report.subjects.map((sub) => {
+                        const b = s.bySubject[sub];
+                        return <TableCell key={sub} className={cn("tabular hidden text-center md:table-cell", b && (b.present / b.total) * 100 < LOW_ATTENDANCE && "text-destructive")}>{b ? `${b.present}/${b.total}` : "—"}</TableCell>;
+                      })}
+                      <TableCell className="tabular text-center">{s.present}/{s.total}</TableCell>
+                      <TableCell><Pct value={s.pct} /></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">Rows in red are below {LOW_ATTENDANCE}%. Subject columns show classes attended / held.</p>
+          </TabsContent>
+
+          <TabsContent value="subjects">
+            <div className="overflow-x-auto rounded-lg border bg-card">
+              <Table>
+                <TableHeader><TableRow><TableHead>Subject</TableHead><TableHead className="text-center">Classes held</TableHead>
+                  <TableHead className="text-center">Below {LOW_ATTENDANCE}%</TableHead><TableHead className="text-right">Average</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {report.subjectRows.map((r) => (
+                    <TableRow key={r.subject}><TableCell className="font-medium">{r.subject}</TableCell><TableCell className="tabular text-center">{r.held}</TableCell>
+                      <TableCell className={cn("tabular text-center", r.below > 0 && "text-destructive")}>{r.below}</TableCell><TableCell><Pct value={r.pct} /></TableCell></TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="register">
+            <div className="overflow-x-auto rounded-lg border bg-card">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/50">
+                    <th className="sticky left-0 z-10 bg-muted px-3 py-2 text-left font-medium">Student</th>
+                    {report.sessions.map((x) => (
+                      <th key={x.id} className="min-w-14 border-l px-1.5 py-2 text-center text-xs font-medium">
+                        <span className="block whitespace-nowrap">{niceDate(x.date).slice(0, 6)}</span>
+                        <span className="block max-w-20 truncate font-normal text-muted-foreground" title={x.subject}>{x.subject}</span>
+                      </th>
+                    ))}
+                    <th className="border-l px-3 py-2 text-right font-medium">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {report.students.map((s) => (
+                    <tr key={s.id} className="border-b last:border-0">
+                      <td className="sticky left-0 z-10 bg-card px-3 py-1.5"><span className="whitespace-nowrap font-medium">{s.roll && <span className="mr-1.5 text-muted-foreground">{s.roll}</span>}{s.name}</span></td>
+                      {report.sessions.map((x) => {
+                        const st = s.bySession[x.id];
+                        return <td key={x.id} className={cn("border-l text-center text-xs font-semibold",
+                          st === "present" && "text-success", st === "absent" && "bg-destructive/10 text-destructive", !st && "text-muted-foreground")}>
+                          {st === "present" ? "P" : st === "absent" ? "A" : st ? "?" : "–"}</td>;
+                      })}
+                      <td className={cn("tabular border-l px-3 text-right font-semibold", s.pct < LOW_ATTENDANCE && "text-destructive")}>{s.pct.toFixed(0)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">P = present · A = absent · – = not on the roll for that class.</p>
+          </TabsContent>
+
+          <TabsContent value="days">
+            <div className="overflow-x-auto rounded-lg border bg-card">
+              <Table>
+                <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Subject</TableHead>{classId === "all" && <TableHead className="hidden md:table-cell">Class</TableHead>}
+                  <TableHead className="text-center">Present</TableHead><TableHead className="text-center">Absent</TableHead><TableHead className="text-right">Attendance</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {report.sessions.map((x) => (
+                    <TableRow key={x.id}>
+                      <TableCell className="whitespace-nowrap">{niceDate(x.date)}</TableCell><TableCell className="font-medium">{x.subject}</TableCell>
+                      {classId === "all" && <TableCell className="hidden md:table-cell">{classOf(x.classId)}</TableCell>}
+                      <TableCell className="tabular text-center">{x.present}</TableCell><TableCell className="tabular text-center">{x.total - x.present}</TableCell>
+                      <TableCell><Pct value={x.total ? (x.present / x.total) * 100 : 0} /></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </TabsContent>
+        </Tabs>
       )}
     </>
   );

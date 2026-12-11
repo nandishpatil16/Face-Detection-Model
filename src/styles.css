@@ -156,5 +156,7 @@
   .tabular { font-variant-numeric: tabular-nums; }
   @media print {
     .no-print { display: none !important; }
+    .print-only { display: block !important; }
+    @page { margin: 12mm; }
   }
 }

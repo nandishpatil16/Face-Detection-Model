@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { classLabel, useMe } from "@/hooks/use-session";
+import { ParentAlerts } from "@/components/ParentAlerts";
 import { EmptyState, StatCard } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -54,6 +55,7 @@ function Review() {
   }
   const [selectedFace, setSelectedFace] = useState<number | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const alertsRef = useRef<HTMLElement>(null);
   // Tapping a face opens the "Who is this?" picker under the photo — bring it into view.
   useEffect(() => { if (selectedFace !== null) pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [selectedFace]);
   const [q, setQ] = useState("");
@@ -69,7 +71,7 @@ function Review() {
       // A draft picks up students registered in the class after it was started.
       if (s.status === "draft" && s.class_id) await syncRoster(supabase, id, s.class_id).catch(() => 0);
       const { data: recs } = await supabase.from("attendance_records")
-        .select("*, students(id, full_name, student_id, roll_number, biometric_consent)").eq("session_id", id);
+        .select("*, students(id, full_name, student_id, roll_number, biometric_consent, parent_phone)").eq("session_id", id);
       let photoUrl: string | null = null;
       if (s.photo_path) {
         const { data: signed } = await supabase.storage.from("class-photos").createSignedUrl(s.photo_path, 3600);
@@ -163,7 +165,15 @@ function Review() {
     const { error } = await supabase.from("attendance_sessions").update({ status: "confirmed" }).eq("id", id);
     setSaving(false);
     if (error) return void toast.error(error.message);
-    toast.success("Attendance saved.");
+    const absentees = records.filter((r) => r.attendance_status === "absent");
+    const reachable = absentees.filter((r) => r.students?.parent_phone).length;
+    if (reachable > 0) {
+      toast.success("Attendance saved.", {
+        description: `${absentees.length} absent — send their parents a message.`,
+        action: { label: "Notify parents", onClick: () => alertsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }) },
+        duration: 10_000,
+      });
+    } else toast.success("Attendance saved.");
     qc.invalidateQueries();
   }
 
@@ -216,6 +226,12 @@ function Review() {
         <StatCard label="Needs review" tone="warning" value={counts.needs_review} />
         <StatCard label="Faces detected" value={session.recognition_used ? faces.length : "–"} hint={session.recognition_used ? `${unknownFaces} unidentified` : "No photo analysed"} />
       </div>
+
+      {confirmed && (
+        <ParentAlerts ref={alertsRef} sessionId={id} subject={session.subject} date={session.attendance_date}
+          className={session.classes ? classLabel(session.classes) : ""}
+          absent={records.filter((r) => r.attendance_status === "absent")} />
+      )}
 
       {scanning && <p className="mb-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{scanStep ?? "Scanning faces…"} This can take up to a minute on a phone.</p>}
       {photoUrl && (

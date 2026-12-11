@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { enrollFace, getEmbeddingCounts, deleteEmbeddings } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
 import { downloadCsv } from "@/lib/csv";
+import { phoneError, tidyPhone } from "@/lib/phone";
 import { confirmAction } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/_authenticated/students")({
@@ -28,7 +29,7 @@ export const Route = createFileRoute("/_authenticated/students")({
 });
 
 type Student = Tables<"students">;
-const empty = { student_id: "", full_name: "", roll_number: "", department: "", academic_year: "", section: "", class_id: "", biometric_consent: false };
+const empty = { student_id: "", full_name: "", roll_number: "", department: "", academic_year: "", section: "", phone: "", parent_phone: "", class_id: "", biometric_consent: false };
 
 function StudentsPage() {
   const qc = useQueryClient();
@@ -96,10 +97,14 @@ function StudentsPage() {
       department: rest.department.trim(),
       academic_year: rest.academic_year.trim(),
       section: rest.section.trim(),
+      phone: tidyPhone(rest.phone),
+      parent_phone: tidyPhone(rest.parent_phone),
       class_id: rest.class_id || null,
       consent_recorded_at: rest.biometric_consent ? new Date().toISOString() : null,
     };
     if (!payload.full_name) return void toast.error("Enter the student's name.");
+    const badPhone = phoneError(payload.phone) ? "Student mobile" : phoneError(payload.parent_phone) ? "Parent mobile" : null;
+    if (badPhone) return void toast.error(`${badPhone}: enter a 10-digit mobile number.`);
     const prev = id ? students.find((s) => s.id === id) : null;
     const { data: inserted, error } = id
       ? await supabase.from("students").update(payload).eq("id", id)
@@ -137,8 +142,8 @@ function StudentsPage() {
       <PageHeader title="Students" description={`${students.length} enrolled`}
         actions={<>
           <Button variant="outline" onClick={() => downloadCsv("students.csv", [
-            ["USN", "Name", "Roll", "Class", "Department", "Year", "Section", "Consent"],
-            ...filtered.map((s) => [s.student_id, s.full_name, s.roll_number, s.class_id ? classLabel(classMap[s.class_id] ?? { class_name: "", section: "" }) : "", s.department, s.academic_year, s.section, s.biometric_consent ? "Yes" : "No"]),
+            ["USN", "Name", "Roll", "Class", "Department", "Year", "Section", "Student mobile", "Parent mobile", "Consent"],
+            ...filtered.map((s) => [s.student_id, s.full_name, s.roll_number, s.class_id ? classLabel(classMap[s.class_id] ?? { class_name: "", section: "" }) : "", s.department, s.academic_year, s.section, s.phone, s.parent_phone, s.biometric_consent ? "Yes" : "No"]),
           ])}><Download className="mr-2 h-4 w-4" />Export</Button>
           <Button onClick={() => openEditor({ ...empty, class_id: classFilter !== "all" ? classFilter : "" })}><Plus className="mr-2 h-4 w-4" />Add student</Button>
         </>} />
@@ -198,6 +203,12 @@ function StudentsPage() {
               {([["full_name", "Full name", true], ["roll_number", "Roll number", false], ["department", "Department", false], ["academic_year", "Year", false], ["section", "Section", false]] as const).map(([k, l, req]) => (
                 <div key={k} className="space-y-1.5"><Label htmlFor={k}>{l}</Label>
                   <Input id={k} required={req} maxLength={150} value={editing[k]} onChange={(e) => setEditing({ ...editing, [k]: e.target.value })} /></div>
+              ))}
+              {([["phone", "Student mobile"], ["parent_phone", "Parent mobile (for absence alerts)"]] as const).map(([k, l]) => (
+                <div key={k} className="space-y-1.5"><Label htmlFor={k}>{l}</Label>
+                  <Input id={k} type="tel" inputMode="tel" autoComplete="off" maxLength={20} placeholder="10-digit mobile"
+                    value={editing[k]} onChange={(e) => setEditing({ ...editing, [k]: e.target.value })}
+                    aria-invalid={!!phoneError(editing[k])} className={phoneError(editing[k]) ? "border-destructive" : undefined} /></div>
               ))}
               <div className="space-y-1.5 sm:col-span-2"><Label>Class</Label>
                 <Select value={editing.class_id || "none"} onValueChange={(v) => setEditing({ ...editing, class_id: v === "none" ? "" : v })}>

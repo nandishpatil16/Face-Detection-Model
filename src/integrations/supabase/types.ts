@@ -19,6 +19,7 @@ export type Database = {
           attendance_status: Database["public"]["Enums"]["attendance_status"]
           id: string
           match_similarity: number | null
+          parent_notified_at: string | null
           session_id: string
           student_id: string
           verification_status: string
@@ -29,6 +30,7 @@ export type Database = {
           attendance_status?: Database["public"]["Enums"]["attendance_status"]
           id?: string
           match_similarity?: number | null
+          parent_notified_at?: string | null
           session_id: string
           student_id: string
           verification_status?: string
@@ -39,6 +41,7 @@ export type Database = {
           attendance_status?: Database["public"]["Enums"]["attendance_status"]
           id?: string
           match_similarity?: number | null
+          parent_notified_at?: string | null
           session_id?: string
           student_id?: string
           verification_status?: string
@@ -217,6 +220,8 @@ export type Database = {
           department: string
           full_name: string
           id: string
+          parent_phone: string
+          phone: string
           roll_number: string
           section: string
           student_id: string
@@ -230,6 +235,8 @@ export type Database = {
           department?: string
           full_name: string
           id?: string
+          parent_phone?: string
+          phone?: string
           roll_number?: string
           section?: string
           student_id: string
@@ -243,6 +250,8 @@ export type Database = {
           department?: string
           full_name?: string
           id?: string
+          parent_phone?: string
+          phone?: string
           roll_number?: string
           section?: string
           student_id?: string
