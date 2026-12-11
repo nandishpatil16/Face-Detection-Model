@@ -19,3 +19,11 @@ describe("layoutLabels", () => {
     expect(p!.index).toBe(0);
   });
 });
+
+describe("layoutLabels and faces", () => {
+  it("does not cover another face when there is room elsewhere", () => {
+    const faces = [{ x: 100, y: 100, w: 30, h: 30 }, { x: 140, y: 80, w: 30, h: 30 }, { x: 180, y: 100, w: 30, h: 30 }];
+    const out = layoutLabels(faces, faces.map(() => ({ w: 110, h: 16 })), 600, 450);
+    out.forEach((p) => faces.forEach((f) => expect(overlap(p, f)).toBe(false)));
+  });
+});

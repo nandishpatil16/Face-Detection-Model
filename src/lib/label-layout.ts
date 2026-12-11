@@ -25,11 +25,15 @@ export function layoutLabels(faces: Box[], sizes: { w: number; h: number }[], W:
       cands.push({ x: cx, y: f.y + f.h + 2 + k * (h + 2) });     // below, stacking downward
     }
     cands.push({ x: f.x + f.w + 2, y: f.y }, { x: f.x - w - 2, y: f.y });
-    let best: Placed | null = null;
+    let best: Placed | null = null, fallback: Placed | null = null;
     for (const c of cands) {
       const r: Placed = { x: clamp(c.x, 0, Math.max(0, W - w)), y: clamp(c.y, 0, Math.max(0, H - h)), w, h, index: i };
-      if (!placed.some((p) => hit(p, r))) { best = r; break; }
+      if (placed.some((p) => hit(p, r))) continue;
+      // Prefer a spot that also leaves every face uncovered; otherwise accept covering a face.
+      if (!faces.some((fb) => hit(fb, r, 0))) { best = r; break; }
+      fallback ??= r;
     }
+    best ??= fallback;
     placed.push(best ?? { x: clamp(cx, 0, Math.max(0, W - w)), y: clamp(f.y - h - 2, 0, Math.max(0, H - h)), w, h, index: i });
   }
   return placed.sort((a, b) => a.index - b.index);
