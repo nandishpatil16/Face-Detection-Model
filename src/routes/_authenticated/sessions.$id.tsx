@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { classLabel, useMe } from "@/hooks/use-session";
-import { ParentAlerts } from "@/components/ParentAlerts";
+import { ParentAlerts, autoSmsEnabled, useSendAbsenceSms, useSmsStatus } from "@/components/ParentAlerts";
 import { EmptyState, StatCard } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -56,6 +56,8 @@ function Review() {
   const [selectedFace, setSelectedFace] = useState<number | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const alertsRef = useRef<HTMLElement>(null);
+  const { data: sms } = useSmsStatus();
+  const sendSms = useSendAbsenceSms(id);
   // Tapping a face opens the "Who is this?" picker under the photo — bring it into view.
   useEffect(() => { if (selectedFace !== null) pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [selectedFace]);
   const [q, setQ] = useState("");
@@ -167,6 +169,12 @@ function Review() {
     if (error) return void toast.error(error.message);
     const absentees = records.filter((r) => r.attendance_status === "absent");
     const reachable = absentees.filter((r) => r.students?.parent_phone).length;
+    if (reachable > 0 && sms?.configured && autoSmsEnabled()) {
+      toast.success("Attendance saved. Sending SMS to parents…");
+      qc.invalidateQueries();
+      void sendSms();
+      return;
+    }
     if (reachable > 0) {
       toast.success("Attendance saved.", {
         description: `${absentees.length} absent — send their parents a message.`,

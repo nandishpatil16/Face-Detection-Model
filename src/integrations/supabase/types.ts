@@ -20,6 +20,7 @@ export type Database = {
           id: string
           match_similarity: number | null
           parent_notified_at: string | null
+          parent_notify_note: string
           session_id: string
           student_id: string
           verification_status: string
@@ -31,6 +32,7 @@ export type Database = {
           id?: string
           match_similarity?: number | null
           parent_notified_at?: string | null
+          parent_notify_note?: string
           session_id: string
           student_id: string
           verification_status?: string
@@ -42,6 +44,7 @@ export type Database = {
           id?: string
           match_similarity?: number | null
           parent_notified_at?: string | null
+          parent_notify_note?: string
           session_id?: string
           student_id?: string
           verification_status?: string

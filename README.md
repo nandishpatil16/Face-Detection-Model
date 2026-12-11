@@ -121,3 +121,25 @@ Administrators can view account email addresses and send password-reset links. P
 - **Faces are not recognised:** upload new reference photos using the current model, then run recognition again from the session menu.
 - **Google sign-in is rejected:** enable the provider and add the exact site `/auth` callback URL to allowed redirects.
 - **Admin actions report missing server configuration:** configure `SUPABASE_SERVICE_ROLE_KEY` on the server; it is never a browser setting.
+
+## Automatic SMS to parents (free)
+
+When attendance is saved, RollCall can text the parent of every absent student, for example
+"Dear Parent, Adinath was absent for DBMS (BE - Sec B - 3rd) on 12-12-2026. -RollCall".
+The free way uses the open-source app **SMS Gateway for Android**: the SMS go out from an
+Android phone's own SIM, using the plan's free SMS (most Indian plans include ~100 a day). Keep
+that phone switched on with mobile data or Wi-Fi.
+
+1. On the Android phone, download the latest APK from
+   https://github.com/capcom6/android-sms-gateway/releases and install it (allow
+   "Install unknown apps" for your browser when asked). Allow the SMS permission.
+2. Open the app, switch on **Cloud server**, then tap **Start Service** and confirm **Sign Up**.
+   A username and password appear in the Cloud server section.
+3. In Vercel → the project → **Settings → Environment Variables**, add
+   `SMSGATE_USERNAME` and `SMSGATE_PASSWORD` with those values (Production), then
+   **Deployments → ⋯ → Redeploy**.
+4. In the app, open a saved attendance session: the Parent alerts panel shows
+   "Send SMS automatically when attendance is saved". It can be switched off per device.
+
+Paid alternative (no phone needed): a Fast2SMS account with Quick API Access on and a one-time
+₹100 recharge; set `FAST2SMS_API_KEY` instead. If both are set, the free phone app is used.
