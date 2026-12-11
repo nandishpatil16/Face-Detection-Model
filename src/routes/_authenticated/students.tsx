@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { enrollFace, getEmbeddingCounts, deleteEmbeddings } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
 import { downloadCsv } from "@/lib/csv";
+import { confirmAction } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/_authenticated/students")({
   head: () => ({ meta: [{ title: "Students — RollCall" }] }),
@@ -120,7 +121,7 @@ function StudentsPage() {
     qc.invalidateQueries({ queryKey: ["emb-counts"] });
   }
   async function remove(s: Student) {
-    if (!confirm(`Delete ${s.full_name}? Their attendance history and face templates will be removed.`)) return;
+    if (!(await confirmAction({ title: `Delete ${s.full_name}?`, body: "Their attendance history and face photos will be removed. This can't be undone.", confirmLabel: "Delete", destructive: true }))) return;
     const { error } = await supabase.from("students").delete().eq("id", s.id);
     if (error) return void toast.error(error.message);
     qc.invalidateQueries({ queryKey: ["students"] });

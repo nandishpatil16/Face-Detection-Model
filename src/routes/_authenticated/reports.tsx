@@ -19,7 +19,9 @@ export const Route = createFileRoute("/_authenticated/reports")({
   component: Reports,
 });
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
+// Local calendar date (toISOString is UTC and gives the wrong day early in the morning in India).
+const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const statusText: Record<string, string> = { present: "Present", absent: "Absent", needs_review: "Needs review" };
 function rangeFor(p: string) {
   const end = new Date();
   const start = new Date();
@@ -39,15 +41,23 @@ function Reports() {
   const { data: rows = [], isLoading } = useQuery({
     queryKey: ["report", range, classId],
     queryFn: async () => {
-      let qy = supabase.from("attendance_records")
-        .select("attendance_status, students(id, full_name, student_id, roll_number), attendance_sessions!inner(id, subject, attendance_date, status, class_id)")
-        .eq("attendance_sessions.status", "confirmed")
-        .gte("attendance_sessions.attendance_date", range.from)
-        .lte("attendance_sessions.attendance_date", range.to);
-      if (classId !== "all") qy = qy.eq("attendance_sessions.class_id", classId);
-      const { data, error } = await qy;
-      if (error) throw error;
-      return data;
+      // Supabase returns at most 1000 rows per request: read page by page so big classes and
+      // long ranges are never silently cut short.
+      const PAGE = 1000;
+      const all = [];
+      for (let from = 0; ; from += PAGE) {
+        let qy = supabase.from("attendance_records")
+          .select("id, attendance_status, students(id, full_name, student_id, roll_number), attendance_sessions!inner(id, subject, attendance_date, status, class_id)")
+          .eq("attendance_sessions.status", "confirmed")
+          .gte("attendance_sessions.attendance_date", range.from)
+          .lte("attendance_sessions.attendance_date", range.to);
+        if (classId !== "all") qy = qy.eq("attendance_sessions.class_id", classId);
+        const { data, error } = await qy.order("id").range(from, from + PAGE - 1);
+        if (error) throw error;
+        all.push(...data);
+        if (data.length < PAGE) break;
+      }
+      return all;
     },
   });
 
@@ -59,7 +69,7 @@ function Reports() {
     const m = new Map<string, { name: string; sid: string; roll: string; present: number; total: number }>();
     for (const r of filtered) {
       if (!r.students) continue;
-      const e = m.get(r.students.id) ?? { name: r.students.full_name, sid: r.students.student_id, roll: r.students.roll_number, present: 0, total: 0 };
+      const e = m.get(r.students.id) ?? { name: r.students.full_name, sid: r.students.student_id, roll: r.students.roll_number ?? "", present: 0, total: 0 };
       e.total++;
       if (r.attendance_status === "present") e.present++;
       m.set(r.students.id, e);
@@ -67,19 +77,23 @@ function Reports() {
     return [...m.values()].sort((a, b) => a.roll.localeCompare(b.roll, undefined, { numeric: true }) || a.name.localeCompare(b.name));
   }, [filtered]);
   const sessions = new Set(filtered.map((r) => r.attendance_sessions.id)).size;
+  const classNameById = Object.fromEntries(classes.map((c) => [c.id, classLabel(c)]));
 
   return (
     <>
       <PageHeader title="Attendance reports" description={`Confirmed sessions only · ${range.from} to ${range.to}`}
         actions={<>
-          <Button variant="outline" onClick={() => downloadCsv(`report-${range.from}-${range.to}.csv`, [
-            ["Roll", "Student ID", "Name", "Present", "Sessions", "Percentage"],
-            ...perStudent.map((s) => [s.roll, s.sid, s.name, s.present, s.total, ((s.present / s.total) * 100).toFixed(1) + "%"]),
-          ])}><Download className="mr-2 h-4 w-4" />Excel / CSV summary</Button>
-          <Button variant="outline" onClick={() => downloadCsv(`records-${range.from}-${range.to}.csv`, [
-            ["Date", "Subject", "Student ID", "Name", "Status"],
-            ...filtered.map((r) => [r.attendance_sessions.attendance_date, r.attendance_sessions.subject, r.students?.student_id, r.students?.full_name, r.attendance_status]),
-          ])}><Download className="mr-2 h-4 w-4" />All records</Button>
+          <Button variant="outline" disabled={!perStudent.length} onClick={() => downloadCsv(`attendance-summary-${range.from}-to-${range.to}.csv`, [
+            ["Roll", "Student ID", "Name", "Present", "Absent", "Sessions", "Percentage"],
+            ...perStudent.map((s) => [s.roll, s.sid, s.name, s.present, s.total - s.present, s.total, ((s.present / s.total) * 100).toFixed(1) + "%"]),
+          ])}><Download className="mr-2 h-4 w-4" />Summary (Excel)</Button>
+          <Button variant="outline" disabled={!filtered.length} onClick={() => downloadCsv(`attendance-records-${range.from}-to-${range.to}.csv`, [
+            ["Date", "Class", "Subject", "Roll", "Student ID", "Name", "Status"],
+            ...[...filtered].sort((a, b) => a.attendance_sessions.attendance_date.localeCompare(b.attendance_sessions.attendance_date) ||
+              (a.students?.roll_number ?? "").localeCompare(b.students?.roll_number ?? "", undefined, { numeric: true }))
+              .map((r) => [r.attendance_sessions.attendance_date, classNameById[r.attendance_sessions.class_id] ?? "", r.attendance_sessions.subject,
+                r.students?.roll_number, r.students?.student_id, r.students?.full_name, statusText[r.attendance_status] ?? r.attendance_status]),
+          ])}><Download className="mr-2 h-4 w-4" />All records (Excel)</Button>
           <Button variant="outline" onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print</Button>
         </>} />
 

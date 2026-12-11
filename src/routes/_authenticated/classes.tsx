@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useClasses, useMe } from "@/hooks/use-session";
@@ -30,10 +31,11 @@ function ClassesPage() {
     qc.invalidateQueries({ queryKey: ["classes"] });
   }
   async function remove(id: string) {
-    if (!confirm("Delete this class and all its attendance sessions?")) return;
+    if (!(await confirmAction({ title: "Delete this class?", body: "All its attendance sessions are deleted too. Its students are kept but no longer belong to a class.", confirmLabel: "Delete class", destructive: true }))) return;
     const { error } = await supabase.from("classes").delete().eq("id", id);
     if (error) return void toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["classes"] });
+    toast.success("Class deleted");
+    qc.invalidateQueries();
   }
 
   return (

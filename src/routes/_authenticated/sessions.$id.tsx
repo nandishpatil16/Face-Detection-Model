@@ -16,6 +16,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv";
+import { syncRoster } from "@/lib/roster";
+import { confirmAction } from "@/components/ConfirmDialog";
 import type { ResolvedFace } from "@/lib/matching";
 
 export const Route = createFileRoute("/_authenticated/sessions/$id")({
@@ -59,6 +61,8 @@ function Review() {
     queryFn: async () => {
       const { data: s, error } = await supabase.from("attendance_sessions").select("*, classes(*)").eq("id", id).single();
       if (error) throw error;
+      // A draft picks up students registered in the class after it was started.
+      if (s.status === "draft" && s.class_id) await syncRoster(supabase, id, s.class_id).catch(() => 0);
       const { data: recs } = await supabase.from("attendance_records")
         .select("*, students(id, full_name, student_id, roll_number, biometric_consent)").eq("session_id", id);
       let photoUrl: string | null = null;
@@ -108,7 +112,7 @@ function Review() {
   async function bulk(status: "present" | "absent") {
     const targets = records.filter((r) => r.attendance_status === "needs_review");
     if (!targets.length) return void toast.info("No students need review.");
-    if (!confirm(`Mark ${targets.length} student(s) still needing review as ${statusLabel[status]}?`)) return;
+    if (!(await confirmAction({ title: `Mark ${targets.length} student(s) as ${statusLabel[status]}?`, body: "Only students still marked “Needs review” are changed.", confirmLabel: `Mark ${statusLabel[status]}` }))) return;
     const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
     const { error } = await supabase.from("attendance_records").update({
       attendance_status: status, verification_status: "verified", verified_by: u.user!.id, verified_at: new Date().toISOString(),

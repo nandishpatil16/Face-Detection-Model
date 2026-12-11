@@ -4,6 +4,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { syncRoster } from "./roster";
 import { DEFAULT_THRESHOLD, MODEL_VERSION, assignFaces, proposeStatuses, resolveFaces, type RawFace } from "./matching";
 
 const descriptor = z.array(z.number().finite()).length(512);
@@ -75,6 +76,7 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     ]);
     if (!session || session.status !== "draft") return { ok: false, message: "Session not found or already confirmed.", matched: 0 };
 
+    await syncRoster(context.supabase, session.id, session.class_id);
     const { data: students } = await context.supabase.from("students").select("id, biometric_consent").eq("class_id", session.class_id);
     const consented = (students ?? []).filter((s) => s.biometric_consent).map((s) => s.id);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

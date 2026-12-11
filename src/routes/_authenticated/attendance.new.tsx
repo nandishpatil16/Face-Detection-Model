@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { matchClassFaces } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
+import { syncRoster } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/attendance/new")({
@@ -94,7 +95,8 @@ function TakeAttendance() {
         const { data: existing } = await supabase.from("attendance_sessions").select("*")
           .eq("class_id", classId).eq("subject", subject.trim()).eq("attendance_date", date).single();
         if (existing && existing.status === "draft") {
-          toast.info("Updating the existing draft for this class, subject and date.");
+          const added = await syncRoster(supabase, existing.id, classId);
+          toast.info(`Updating the existing draft for this class, subject and date${added ? ` (${added} new student${added > 1 ? "s" : ""} added)` : ""}.`);
           return existing;
         }
         toast.info("Attendance for this class, subject and date is already saved — opening it.");
@@ -103,11 +105,7 @@ function TakeAttendance() {
       }
       throw error;
     }
-    const { data: students } = await supabase.from("students").select("id").eq("class_id", classId);
-    if (students?.length) {
-      const { error: rErr } = await supabase.from("attendance_records").insert(students.map((s) => ({ session_id: session.id, student_id: s.id })));
-      if (rErr) throw rErr;
-    }
+    await syncRoster(supabase, session.id, classId);
     return session;
   }
 

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { MoreHorizontal, Search } from "lucide-react";
 import { adminOverview, setUserRole, setUserBlocked, deleteUser, sendPasswordReset } from "@/lib/admin.functions";
 import { useMe } from "@/hooks/use-session";
@@ -105,7 +106,7 @@ function SecretPanel() {
                           {!self && <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem onClick={() => run(blockFn({ data: { userId: u.id, blocked: !u.banned } }), u.banned ? "Account unblocked" : "Account blocked")}>{u.banned ? "Unblock account" : "Block account"}</DropdownMenuItem>
-                            <DropdownMenuItem className="text-destructive" onClick={() => { if (confirm(`Delete ${u.email}? This cannot be undone.`)) run(delFn({ data: { userId: u.id } }), "Account deleted"); }}>Delete account</DropdownMenuItem>
+                            <DropdownMenuItem className="text-destructive" onClick={async () => { if (await confirmAction({ title: `Delete ${u.email}?`, body: "This cannot be undone.", confirmLabel: "Delete account", destructive: true })) run(delFn({ data: { userId: u.id } }), "Account deleted"); }}>Delete account</DropdownMenuItem>
                           </>}
                         </DropdownMenuContent>
                       </DropdownMenu>
