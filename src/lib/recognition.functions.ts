@@ -67,10 +67,12 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ box, descriptor })).max(150) }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await assertStaff(context.supabase, context.userId);
     const threshold = Number(process.env["ARCFACE_THRESHOLD"] ?? DEFAULT_THRESHOLD);
-    const { data: session } = await context.supabase
-      .from("attendance_sessions").select("id, class_id, status").eq("id", data.sessionId).single();
+    // Independent lookups run together instead of one after another.
+    const [, { data: session }] = await Promise.all([
+      assertStaff(context.supabase, context.userId),
+      context.supabase.from("attendance_sessions").select("id, class_id, status").eq("id", data.sessionId).single(),
+    ]);
     if (!session || session.status !== "draft") return { ok: false, message: "Session not found or already confirmed.", matched: 0 };
 
     const { data: students } = await context.supabase.from("students").select("id, biometric_consent").eq("class_id", session.class_id);
@@ -87,13 +89,16 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     const faces = resolveFaces(raw, threshold, new Set(gallery.keys()));
     const proposed = proposeStatuses((students ?? []).map((s) => s.id), faces);
 
-    await context.supabase.from("attendance_sessions")
-      .update({ faces: faces as never, faces_detected: faces.length, recognition_used: true }).eq("id", session.id);
+    // Proposed absences stay unverified: the teacher must explicitly confirm each one
+    // on the review screen before the session can be saved. Confident present matches
+    // are still shown for review but count as verified proposals.
+    // All writes go out together (one round-trip of latency instead of one per student).
+    const writes: PromiseLike<{ error: unknown }>[] = [
+      context.supabase.from("attendance_sessions")
+        .update({ faces: faces as never, faces_detected: faces.length, recognition_used: true }).eq("id", session.id),
+    ];
     for (const [student_id, p] of Object.entries(proposed)) {
-      // Proposed absences stay unverified: the teacher must explicitly confirm each one
-      // on the review screen before the session can be saved. Confident present matches
-      // are still shown for review but count as verified proposals.
-      await context.supabase.from("attendance_records")
+      writes.push(context.supabase.from("attendance_records")
         .update({
           attendance_status: p.status,
           match_similarity: p.similarity,
@@ -101,8 +106,10 @@ export const matchClassFaces = createServerFn({ method: "POST" })
           verified_by: p.status === "present" ? context.userId : null,
           verified_at: p.status === "present" ? new Date().toISOString() : null,
         })
-        .eq("session_id", session.id).eq("student_id", student_id);
+        .eq("session_id", session.id).eq("student_id", student_id));
     }
+    const failed = (await Promise.all(writes)).filter((r) => r.error).length;
+    if (failed) return { ok: false, matched: 0, message: `Could not save ${failed} recognition result(s). Please try again.` };
     const matched = faces.filter((f) => f.state === "matched").length;
     return { ok: true, matched, enrolled: gallery.size, message: `${faces.length} faces found, ${matched} matched.` };
   });
