@@ -35,9 +35,12 @@ function TakeAttendance() {
   const upRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  // Warm up the face models in the background worker while the teacher fills in the form.
+  // Warm up the face models in the background worker. On phones this is heavy (download +
+  // compile), so it starts only once a photo is chosen; on computers it starts right away.
+  const warm = () => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); };
   useEffect(() => {
-    const t = setTimeout(() => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); }, 300);
+    if (window.matchMedia("(pointer: coarse)").matches) return;
+    const t = setTimeout(warm, 800);
     return () => clearTimeout(t);
   }, []);
 
@@ -45,6 +48,7 @@ function TakeAttendance() {
     if (!f) return;
     const err = validateImageFile(f);
     if (err) return void toast.error(err);
+    warm();
     setFile(f);
     setPreview(URL.createObjectURL(f));
   }
@@ -78,12 +82,16 @@ function TakeAttendance() {
   async function start(withPhoto: boolean) {
     if (!classId || !subject.trim()) return void toast.error("Select a class and enter the subject first.");
     try {
+      // Open the photo first: if it can't be read, no empty session is created.
+      let img: Awaited<ReturnType<typeof prepareImage>> | null = null;
+      if (withPhoto && file) {
+        setStep("Preparing photo");
+        img = await prepareImage(file, 2000);
+      }
       setStep("Creating session");
       const session = await createSession();
       if (!session) return;
-      if (withPhoto && file) {
-        setStep("Preparing photo");
-        const img = await prepareImage(file, 2000);
+      if (img) {
         const path = `${session.id}.jpg`;
         // Upload and face analysis run at the same time.
         const upload = (async () => {

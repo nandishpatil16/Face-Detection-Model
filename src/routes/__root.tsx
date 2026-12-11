@@ -120,6 +120,19 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
+    // After a new deploy, a page left open still runs the old code and its files no longer
+    // exist; reload once to pick up the new version instead of failing.
+    const onStale = () => {
+      if (sessionStorage.getItem("rc-reloaded") === "1") return;
+      sessionStorage.setItem("rc-reloaded", "1");
+      location.reload();
+    };
+    window.addEventListener("vite:preloadError", onStale);
+    const ok = setTimeout(() => sessionStorage.removeItem("rc-reloaded"), 10_000);
+    return () => { window.removeEventListener("vite:preloadError", onStale); clearTimeout(ok); };
+  }, []);
+
+  useEffect(() => {
     // Supabase re-sends SIGNED_IN whenever the tab regains focus; reload data only when the
     // signed-in user actually changes, not on every tab switch.
     let currentUser: string | null | undefined;

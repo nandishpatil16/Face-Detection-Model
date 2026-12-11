@@ -94,7 +94,7 @@ function Shell() {
         </nav>
       </aside>
 
-      <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card/95 px-4 backdrop-blur md:px-8">
+      <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 md:px-8">
         <Brand className="md:hidden" />
         <div className="hidden md:block" />
         <div className="flex items-center gap-2">

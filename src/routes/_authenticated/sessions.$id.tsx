@@ -269,7 +269,8 @@ function Review() {
                   return (
                     <TableRow key={r.id}>
                       <TableCell className="tabular text-muted-foreground">{r.students?.roll_number || "—"}</TableCell>
-                      <TableCell><p className="font-medium">{r.students?.full_name}</p><p className="text-xs text-muted-foreground">{r.students?.student_id}</p></TableCell>
+                      <TableCell className="min-w-0"><p className="font-medium leading-tight">{r.students?.full_name}</p><p className="truncate text-xs text-muted-foreground">{r.students?.student_id}
+                        <span className="md:hidden">{!r.students?.biometric_consent ? " · manual" : r.match_similarity != null ? ` · match ${r.match_similarity.toFixed(2)}` : session.recognition_used ? " · not in photo" : ""}</span></p></TableCell>
                       <TableCell className="hidden text-sm text-muted-foreground md:table-cell">
                         {!r.students?.biometric_consent ? "Manual (no consent)"
                           : r.match_similarity != null ? <span className="tabular">Matched · {r.match_similarity.toFixed(2)}</span> : "Not found in photo"}
@@ -278,7 +279,7 @@ function Review() {
                         <div className="no-print inline-flex rounded-md border p-0.5" role="radiogroup" aria-label={`Attendance for ${r.students?.full_name}`}>
                           {(["present", "absent", "needs_review"] as Status[]).map((s) => (
                             <button key={s} role="radio" aria-checked={st === s} disabled={confirmed && false} onClick={() => setStatus(r.id, s)}
-                              className={cn("rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                              className={cn("min-h-9 min-w-9 rounded px-2.5 py-1 text-sm font-medium transition-colors sm:min-h-0 sm:min-w-0 sm:text-xs",
                                 st === s ? (s === "present" ? "bg-success text-success-foreground" : s === "absent" ? "bg-destructive text-destructive-foreground" : "bg-warning text-warning-foreground")
                                   : "text-muted-foreground hover:bg-muted")}>
                               {s === "present" ? "P" : s === "absent" ? "A" : "?"}<span className="sr-only sm:not-sr-only sm:ml-1">{s === "needs_review" ? "Review" : statusLabel[s]}</span>
@@ -298,8 +299,8 @@ function Review() {
       )}
 
       {!confirmed && records.length > 0 && (
-        <div className="no-print fixed inset-x-0 bottom-16 z-30 border-t bg-card/95 backdrop-blur md:bottom-0 md:left-56">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 md:px-8">
+        <div className="no-print sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mt-4 rounded-lg border bg-card shadow-lg md:bottom-4">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
             <p className="text-sm">
               {unconfirmed > 0
                 ? <><span className="font-semibold">{unconfirmed}</span> <span className="text-muted-foreground">to confirm before saving</span></>

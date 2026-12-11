@@ -84,7 +84,10 @@ function loadEngine(): Promise<Engine> {
       const ort = (await import("onnxruntime-web/webgpu")) as unknown as Ort;
       ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
       // Leave a core free for the page itself.
-      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1;
+      // Leave cores free for the page itself: on phones using every core makes scrolling and taps stutter.
+      const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+      const cores = navigator.hardwareConcurrency || 2;
+      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(mobile ? 4 : 8, cores - (mobile ? 2 : 1))) : 1;
       ort.env.logLevel = "error";
       const [detBytes, recBytes] = await Promise.all([fetchModel(DET_URL, "face detection"), fetchModel(REC_URL, "face recognition")]);
       progress("Starting face engine");
@@ -97,8 +100,9 @@ function loadEngine(): Promise<Engine> {
 }
 
 async function decode(blob: Blob) {
-  try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); }
-  catch { throw new Error("This image format can't be read on this device. Use a JPG or PNG photo."); }
+  try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch { /* retry plain */ }
+  try { return await createImageBitmap(blob); }
+  catch { throw new Error("This photo couldn't be read on this device. Try again, or upload a JPG/PNG copy."); }
 }
 
 function pixels(bmp: ImageBitmap): RGBA {
