@@ -97,11 +97,6 @@ function Review() {
     data?.records.forEach((r) => c[r.attendance_status as Status]++);
     return c;
   }, [data]);
-  // Proposed absences start unverified; the teacher must confirm each one before saving.
-  const unconfirmed = useMemo(
-    () => (data?.records ?? []).filter((r) => r.verification_status !== "verified").length,
-    [data],
-  );
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading session…</p>;
   if (error || !data) return <EmptyState title="Session not found" body="It may have been deleted." action={<Button asChild size="sm"><Link to="/dashboard">Back to overview</Link></Button>} />;
@@ -109,28 +104,37 @@ function Review() {
   const confirmed = session.status === "confirmed";
   const unknownFaces = faces.filter((f) => !f.student_id).length;
 
-  async function setStatus(recordId: string, status: Status) {
-    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
-    const { error } = await supabase.from("attendance_records").update({
-      attendance_status: status,
-      verification_status: status === "needs_review" ? "unverified" : "verified",
-      verified_by: status === "needs_review" ? null : u.user!.id,
-      verified_at: status === "needs_review" ? null : new Date().toISOString(),
-    }).eq("id", recordId);
-    if (error) return void toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["session", id] });
+  // Marks change on screen instantly; the save to the server happens in the background and the
+  // mark is put back (with a message) only if that save fails.
+  function patchRecords(ids: string[], change: Record<string, unknown>) {
+    qc.setQueryData(["session", id], (old: typeof data) => old && ({
+      ...old, records: old.records.map((r) => (ids.includes(r.id) ? { ...r, ...change } : r)),
+    }));
   }
+  async function writeStatus(ids: string[], status: Status) {
+    const verified = status !== "needs_review";
+    const change = {
+      attendance_status: status,
+      verification_status: verified ? "verified" : "unverified",
+      verified_by: verified ? me?.id ?? null : null,
+      verified_at: verified ? new Date().toISOString() : null,
+    };
+    patchRecords(ids, change);
+    const { error } = await supabase.from("attendance_records").update(change).in("id", ids);
+    if (error) {
+      toast.error(`Could not save the mark: ${error.message}`);
+      qc.invalidateQueries({ queryKey: ["session", id] });
+      return false;
+    }
+    return true;
+  }
+  async function setStatus(recordId: string, status: Status) { await writeStatus([recordId], status); }
 
   async function bulk(status: "present" | "absent") {
     const targets = records.filter((r) => r.attendance_status === "needs_review");
     if (!targets.length) return void toast.info("No students need review.");
     if (!(await confirmAction({ title: `Mark ${targets.length} student(s) as ${statusLabel[status]}?`, body: "Only students still marked “Needs review” are changed.", confirmLabel: `Mark ${statusLabel[status]}` }))) return;
-    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
-    const { error } = await supabase.from("attendance_records").update({
-      attendance_status: status, verification_status: "verified", verified_by: u.user!.id, verified_at: new Date().toISOString(),
-    }).in("id", targets.map((r) => r.id));
-    if (error) return void toast.error(error.message);
-    qc.invalidateQueries({ queryKey: ["session", id] });
+    await writeStatus(targets.map((r) => r.id), status);
   }
 
   async function assignFace(index: number, studentId: string | null) {
@@ -166,12 +170,33 @@ function Review() {
 
   async function confirmSave() {
     if (saving) return;
-    if (unconfirmed > 0) return void toast.error(`${unconfirmed} student(s) still need your confirmation before saving.`);
+    // Students still marked "?" need a decision; everyone else keeps the mark shown on screen.
+    const undecided = records.filter((r) => r.attendance_status === "needs_review");
+    if (undecided.length) {
+      const names = undecided.slice(0, 4).map((r) => r.students?.full_name).join(", ") + (undecided.length > 4 ? ` and ${undecided.length - 4} more` : "");
+      const ok = await confirmAction({
+        title: `${undecided.length} student${undecided.length > 1 ? "s are" : " is"} not marked yet`,
+        body: `${names}. Mark ${undecided.length > 1 ? "them" : "this student"} Absent and save? To mark someone Present instead, tap Cancel and tap P next to their name.`,
+        confirmLabel: "Mark absent & save",
+      });
+      if (!ok) { setFilter("needs_review"); return; }
+    }
     setSaving(true);
-    const { error } = await supabase.from("attendance_sessions").update({ status: "confirmed" }).eq("id", id);
-    setSaving(false);
-    if (error) return void toast.error(error.message);
-    const absentees = records.filter((r) => r.attendance_status === "absent");
+    try {
+      if (undecided.length && !(await writeStatus(undecided.map((r) => r.id), "absent"))) return;
+      // Accept the marks shown on screen for everyone not tapped individually.
+      const pending = records.filter((r) => r.verification_status !== "verified" && r.attendance_status !== "needs_review").map((r) => r.id);
+      if (pending.length) {
+        const { error: vErr } = await supabase.from("attendance_records").update({
+          verification_status: "verified", verified_by: me?.id ?? null, verified_at: new Date().toISOString(),
+        }).in("id", pending);
+        if (vErr) return void toast.error(`Could not save: ${vErr.message}`);
+      }
+      const { error } = await supabase.from("attendance_sessions").update({ status: "confirmed" }).eq("id", id);
+      if (error) return void toast.error(`Could not save: ${error.message}`);
+    } finally { setSaving(false); }
+    const finalRecords = records.map((r) => (undecided.some((u) => u.id === r.id) ? { ...r, attendance_status: "absent" } : r));
+    const absentees = finalRecords.filter((r) => r.attendance_status === "absent");
     const reachable = absentees.filter((r) => r.students?.parent_phone).length;
     if (reachable > 0 && sms?.configured && autoSmsEnabled()) {
       toast.success("Attendance saved. Sending SMS to parents…");
@@ -386,12 +411,14 @@ function Review() {
       {!confirmed && records.length > 0 && (
         <div className="no-print sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 mt-4 rounded-lg border bg-card shadow-lg md:bottom-4">
           <div className="flex items-center justify-between gap-3 px-4 py-3">
-            <p className="text-sm">
-              {unconfirmed > 0
-                ? <><span className="font-semibold">{unconfirmed}</span> <span className="text-muted-foreground">to confirm before saving</span></>
-                : <span className="text-muted-foreground">All students reviewed</span>}
+            <p className="min-w-0 text-sm leading-tight">
+              <span className="font-semibold text-success">{counts.present} P</span>
+              <span className="mx-1.5 text-muted-foreground">·</span>
+              <span className="font-semibold text-destructive">{counts.absent} A</span>
+              {counts.needs_review > 0 && <><span className="mx-1.5 text-muted-foreground">·</span><span className="font-semibold text-warning-foreground">{counts.needs_review} ?</span></>}
+              <span className="block text-xs text-muted-foreground">Check the marks, then save</span>
             </p>
-            <Button onClick={confirmSave} disabled={saving || unconfirmed > 0}>
+            <Button className="h-11 shrink-0 px-5" onClick={confirmSave} disabled={saving}>
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}Confirm and save
             </Button>
           </div>
