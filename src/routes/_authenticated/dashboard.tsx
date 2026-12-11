@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { ChevronRight, Download, X } from "lucide-react";
+import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
 import { classLabel, useMe } from "@/hooks/use-session";
 import { PageHeader, EmptyState, StatCard } from "@/components/PageHeader";
@@ -39,6 +41,7 @@ function Dashboard() {
   return (
     <>
       <PageHeader title="Overview" description={me?.email ? `Signed in as ${me.email}` : undefined} />
+      <InstallCard />
 
       {setupNeeded && (
         <div className="mb-6 rounded-lg border bg-card p-5">
@@ -97,5 +100,26 @@ function SetupStep({ n, done, label, to }: { n: number; done: boolean; label: st
         <span className={done ? "text-muted-foreground line-through" : ""}>{label}</span>
       </Link>
     </li>
+  );
+}
+
+function InstallCard() {
+  const app = useInstall();
+  const [hidden, setHidden] = useState(() => typeof localStorage !== "undefined" && localStorage.getItem("rc-install-dismissed") === "1");
+  if (hidden || !(app.canPrompt || app.iosHint)) return null;
+  const dismiss = () => { localStorage.setItem("rc-install-dismissed", "1"); setHidden(true); };
+  return (
+    <div className="mb-6 flex items-start gap-3 rounded-lg border bg-card p-4">
+      <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-lg" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">Install RollCall</p>
+        <p className="text-xs text-muted-foreground">
+          {app.canPrompt ? "Add it to your home screen — opens full-screen like a normal app."
+            : "On iPhone: tap Share, then “Add to Home Screen”."}
+        </p>
+        {app.canPrompt && <Button size="sm" className="mt-2" onClick={() => app.install()}><Download className="mr-2 h-4 w-4" />Install app</Button>}
+      </div>
+      <button type="button" aria-label="Dismiss" onClick={dismiss} className="text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+    </div>
   );
 }

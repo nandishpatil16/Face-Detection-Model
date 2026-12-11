@@ -1,6 +1,8 @@
 import { createFileRoute, Outlet, redirect, Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { LayoutDashboard, Camera, Users, School, BarChart3, ScrollText, LogOut, ChevronDown, Shield } from "lucide-react";
+import { LayoutDashboard, Camera, Users, School, BarChart3, ScrollText, LogOut, ChevronDown, Shield, Download } from "lucide-react";
+import { toast } from "sonner";
+import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/use-session";
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,7 @@ const activeCls = { className: "bg-sidebar-accent font-medium text-sidebar-accen
 
 function Shell() {
   const { data: me } = useMe();
+  const app = useInstall();
   const qc = useQueryClient();
   const navigate = useNavigate();
   async function signOut() {
@@ -63,6 +66,11 @@ function Shell() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {me?.isAdmin && <DropdownMenuItem asChild><Link to="/audit"><ScrollText className="mr-2 h-4 w-4" />Audit log</Link></DropdownMenuItem>}
+        {(app.canPrompt || app.iosHint) && (
+          <DropdownMenuItem onClick={() => app.canPrompt ? app.install() : toast.info("On iPhone: tap the Share button, then “Add to Home Screen”.", { duration: 8000 })}>
+            <Download className="mr-2 h-4 w-4" />Install app
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem asChild><Link to="/privacy"><Shield className="mr-2 h-4 w-4" />Privacy policy</Link></DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={signOut}><LogOut className="mr-2 h-4 w-4" />Sign out</DropdownMenuItem>

@@ -1,17 +1,19 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { Camera, ImageUp, Loader2, ScanFace, X } from "lucide-react";
+import { Camera, Check, ImageUp, Loader2, RotateCcw, ScanFace, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useClasses, classLabel } from "@/hooks/use-session";
 import { PageHeader } from "@/components/PageHeader";
+import { CameraCapture } from "@/components/CameraCapture";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { matchClassFaces } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/attendance/new")({
   head: () => ({ meta: [{ title: "Take attendance — RollCall" }] }),
@@ -20,29 +22,51 @@ export const Route = createFileRoute("/_authenticated/attendance/new")({
 
 // Local date (toISOString would give yesterday/tomorrow near midnight in many time zones).
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const FORM_KEY = "rc-attendance-form";
+const isPhone = () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+
+const STAGES = ["Preparing photo", "Creating session", "Finding faces", "Matching", "Saving photo"] as const;
+function stageIndex(step: string | null) {
+  if (!step) return -1;
+  if (/^(Detecting|Finding|Loading|Downloading|Starting|Reading)/i.test(step)) return 2;
+  const i = STAGES.findIndex((s) => step.startsWith(s.split(" ")[0]!));
+  return i;
+}
+
+function loadForm(): { classId: string; subject: string } {
+  try { return { classId: "", subject: "", ...JSON.parse(sessionStorage.getItem(FORM_KEY) ?? "{}") }; } catch { return { classId: "", subject: "" }; }
+}
 
 function TakeAttendance() {
   const navigate = useNavigate();
   const { data: classes = [], isLoading } = useClasses();
   const match = useServerFn(matchClassFaces);
-  const [classId, setClassId] = useState("");
-  const [subject, setSubject] = useState("");
+  // The form survives a page reload (e.g. the phone closing the tab in the background).
+  const [classId, setClassId] = useState(() => (typeof window === "undefined" ? "" : loadForm().classId));
+  const [subject, setSubject] = useState(() => (typeof window === "undefined" ? "" : loadForm().subject));
   const [date, setDate] = useState(today());
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [step, setStep] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const camRef = useRef<HTMLInputElement>(null);
   const upRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => { sessionStorage.setItem(FORM_KEY, JSON.stringify({ classId, subject })); }, [classId, subject]);
+  // Drop a remembered class that no longer exists.
+  useEffect(() => { if (!isLoading && classId && !classes.some((c) => c.id === classId)) setClassId(""); }, [isLoading, classes, classId]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+
   // Warm up the face models in the background worker. On phones this is heavy (download +
   // compile), so it starts only once a photo is chosen; on computers it starts right away.
   const warm = () => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); };
   useEffect(() => {
-    if (window.matchMedia("(pointer: coarse)").matches) return;
+    if (isPhone()) return;
     const t = setTimeout(warm, 800);
     return () => clearTimeout(t);
   }, []);
+  // On phones, free the models' memory when leaving this page.
+  useEffect(() => () => { if (isPhone()) import("@/lib/face-engine").then((m) => m.disposeEngine()).catch(() => {}); }, []);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -52,11 +76,19 @@ function TakeAttendance() {
     setFile(f);
     setPreview(URL.createObjectURL(f));
   }
+  const closeCamera = useCallback(() => setCameraOpen(false), []);
+  const cameraUnavailable = useCallback((reason: string) => {
+    setCameraOpen(false);
+    toast.info(`${reason} Opening the phone camera instead.`);
+    camRef.current?.click();
+  }, []);
 
   async function createSession() {
-    const { data: s } = await supabase.auth.getSession(); const u = { user: s.session?.user ?? null };
+    const { data: s } = await supabase.auth.getSession();
+    const userId = s.session?.user.id;
+    if (!userId) throw new Error("Your sign-in expired. Please sign in again.");
     const { data: session, error } = await supabase.from("attendance_sessions")
-      .insert({ class_id: classId, subject: subject.trim(), attendance_date: date, teacher_id: u.user!.id }).select().single();
+      .insert({ class_id: classId, subject: subject.trim(), attendance_date: date, teacher_id: userId }).select().single();
     if (error) {
       if (error.code === "23505") {
         const { data: existing } = await supabase.from("attendance_sessions").select("*")
@@ -80,7 +112,8 @@ function TakeAttendance() {
   }
 
   async function start(withPhoto: boolean) {
-    if (!classId || !subject.trim()) return void toast.error("Select a class and enter the subject first.");
+    if (!classId) return void toast.error("Choose the class first.");
+    if (!subject.trim()) return void toast.error("Enter the subject first.");
     try {
       // Open the photo first: if it can't be read, no empty session is created.
       let img: Awaited<ReturnType<typeof prepareImage>> | null = null;
@@ -102,7 +135,7 @@ function TakeAttendance() {
         })();
         upload.catch(() => {}); // reported below
         try {
-          setStep("Detecting faces");
+          setStep("Finding faces");
           const { detectFaces } = await import("@/lib/face-engine");
           const faces = await detectFaces(img.blob, undefined, setStep);
           setStep(`Matching ${faces.length} faces`);
@@ -118,6 +151,7 @@ function TakeAttendance() {
         setStep("Saving photo");
         try { await upload; } catch (e) { toast.error(e instanceof Error ? e.message : "Photo upload failed."); }
       }
+      sessionStorage.removeItem(FORM_KEY);
       navigate({ to: "/sessions/$id", params: { id: session.id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Something went wrong.");
@@ -126,63 +160,112 @@ function TakeAttendance() {
     }
   }
 
+  const stage = stageIndex(step);
+  const ready = !!classId && !!subject.trim();
+
   return (
     <>
-      <PageHeader title="Take attendance" description="Enter the session details, then add one photo of the whole class." />
+      <PageHeader title="Take attendance" description="Choose the class, take one photo of the whole room, then review." />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <section className="rounded-lg border bg-card">
-          <div className="border-b px-5 py-3 text-sm font-semibold">Classroom photo</div>
-          <div className="p-5">
-            {preview ? (
-              <div className="relative overflow-hidden rounded-md border bg-muted">
-                <img src={preview} alt="Classroom" className="max-h-[60vh] w-full object-contain" />
-                <Button size="icon" variant="secondary" className="absolute right-2 top-2" aria-label="Remove photo"
-                  onClick={() => { setFile(null); setPreview(null); }}><X className="h-4 w-4" /></Button>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center rounded-md border border-dashed px-6 py-14 text-center"
-                onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
-                <ScanFace className="h-8 w-8 text-muted-foreground" />
-                <p className="mt-3 text-sm font-medium">Add a photo of the class</p>
-                <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight. JPG, PNG, WEBP or HEIC up to 40 MB.</p>
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  <Button onClick={() => camRef.current?.click()}><Camera className="mr-2 h-4 w-4" />Capture photo</Button>
-                  <Button variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-4 w-4" />Upload photo</Button>
-                </div>
-              </div>
-            )}
-            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
-            <input ref={upRef} type="file" accept="image/*,.heic,.heif" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
-          </div>
-        </section>
-
-        <aside className="space-y-4">
+      <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+        {/* Details first on phones, on the right on computers */}
+        <aside className="space-y-4 lg:order-2">
           <section className="rounded-lg border bg-card">
-            <div className="border-b px-5 py-3 text-sm font-semibold">Session details</div>
+            <div className="flex items-center gap-2 border-b px-5 py-3 text-sm font-semibold">
+              <StepDot n={1} done={ready} />Session details
+            </div>
             <div className="space-y-4 p-5">
               <div className="space-y-1.5"><Label>Class & section</Label>
                 <Select value={classId} onValueChange={setClassId}>
-                  <SelectTrigger><SelectValue placeholder={isLoading ? "Loading…" : "Select class"} /></SelectTrigger>
+                  <SelectTrigger className="h-11 sm:h-10"><SelectValue placeholder={isLoading ? "Loading…" : "Select class"} /></SelectTrigger>
                   <SelectContent>{classes.map((c) => <SelectItem key={c.id} value={c.id}>{classLabel(c)}</SelectItem>)}</SelectContent>
                 </Select>
                 {!isLoading && classes.length === 0 && <p className="text-xs text-muted-foreground">No classes yet. <Link to="/classes" className="text-primary hover:underline">Create one</Link>.</p>}
               </div>
               <div className="space-y-1.5"><Label htmlFor="subj">Subject</Label>
-                <Input id="subj" maxLength={100} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Data Structures" /></div>
+                <Input id="subj" className="h-11 sm:h-10" maxLength={100} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Data Structures" autoComplete="off" enterKeyHint="done" /></div>
               <div className="space-y-1.5"><Label htmlFor="date">Date</Label>
-                <Input id="date" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></div>
+                <Input id="date" className="h-11 sm:h-10" type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} /></div>
             </div>
-            <div className="space-y-2 border-t p-5">
-              <Button className="w-full" disabled={!!step || !file} onClick={() => start(true)}>
-                {step ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{step}…</> : "Analyze photo"}
-              </Button>
-              <Button variant="ghost" className="w-full text-muted-foreground" disabled={!!step} onClick={() => start(false)}>Mark manually without photo</Button>
+            <div className="hidden space-y-2 border-t p-5 lg:block">
+              <ActionButtons step={step} file={file} onStart={start} />
             </div>
           </section>
-          <p className="px-1 text-xs text-muted-foreground">Faces are analysed on this device. Results are only proposals — you review and confirm every student on the next screen.</p>
+          <p className="hidden px-1 text-xs text-muted-foreground lg:block">Faces are analysed on this device. Results are only proposals — you review and confirm every student on the next screen.</p>
         </aside>
+
+        <section className="rounded-lg border bg-card lg:order-1">
+          <div className="flex items-center gap-2 border-b px-5 py-3 text-sm font-semibold">
+            <StepDot n={2} done={!!file} />Classroom photo
+          </div>
+          <div className="p-4 sm:p-5">
+            {preview ? (
+              <div className="relative overflow-hidden rounded-md border bg-muted">
+                <img src={preview} alt="Classroom" className={cn("max-h-[60vh] w-full object-contain transition", step && "opacity-60")} />
+                {!step && (
+                  <div className="absolute right-2 top-2 flex gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => setCameraOpen(true)}><RotateCcw className="mr-1.5 h-4 w-4" />Retake</Button>
+                    <Button size="icon" variant="secondary" className="h-9 w-9" aria-label="Remove photo" onClick={() => { setFile(null); setPreview(null); }}><X className="h-4 w-4" /></Button>
+                  </div>
+                )}
+                {step && (
+                  <div className="absolute inset-x-3 bottom-3 rounded-lg bg-card/95 p-3 shadow-lg">
+                    <ol className="space-y-1.5 text-sm">
+                      {STAGES.map((s, i) => (
+                        <li key={s} className={cn("flex items-center gap-2", i > stage && "text-muted-foreground")}>
+                          {i < stage ? <Check className="h-4 w-4 text-success" /> : i === stage ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : <span className="h-4 w-4 rounded-full border" />}
+                          {i === stage ? `${step}…` : s}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center rounded-md border border-dashed px-5 py-10 text-center sm:py-14"
+                onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files[0]); }}>
+                <ScanFace className="h-9 w-9 text-muted-foreground" />
+                <p className="mt-3 text-sm font-medium">Add a photo of the class</p>
+                <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight.</p>
+                <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Button className="h-11" onClick={() => setCameraOpen(true)}><Camera className="mr-2 h-4 w-4" />Take photo</Button>
+                  <Button className="h-11" variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-4 w-4" />Upload photo</Button>
+                </div>
+              </div>
+            )}
+            {/* Fallbacks: the phone's own camera app, and the photo gallery */}
+            <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+            <input ref={upRef} type="file" accept="image/*,.heic,.heif" hidden onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} />
+          </div>
+        </section>
+
+        {/* Phones: actions at the end of the page, always reachable */}
+        <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 space-y-1 rounded-lg border bg-card p-3 shadow-lg lg:hidden">
+          <ActionButtons step={step} file={file} onStart={start} />
+        </div>
       </div>
+
+      <CameraCapture open={cameraOpen} onClose={closeCamera} onUnavailable={cameraUnavailable}
+        onCapture={(f) => { setCameraOpen(false); pick(f); }} />
+    </>
+  );
+}
+
+function StepDot({ n, done }: { n: number; done: boolean }) {
+  return (
+    <span className={cn("grid h-5 w-5 place-items-center rounded-full text-[11px] font-semibold", done ? "bg-success text-success-foreground" : "bg-muted text-muted-foreground")}>
+      {done ? <Check className="h-3 w-3" /> : n}
+    </span>
+  );
+}
+
+function ActionButtons({ step, file, onStart }: { step: string | null; file: File | null; onStart: (withPhoto: boolean) => void }) {
+  return (
+    <>
+      <Button className="h-11 w-full" disabled={!!step || !file} onClick={() => onStart(true)}>
+        {step ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Working…</> : <><ScanFace className="mr-2 h-4 w-4" />Analyze photo</>}
+      </Button>
+      <Button variant="ghost" className="w-full text-muted-foreground" disabled={!!step} onClick={() => onStart(false)}>Mark manually without photo</Button>
     </>
   );
 }

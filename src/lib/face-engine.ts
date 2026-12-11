@@ -67,6 +67,15 @@ export function extractReference(
   return call("reference", { blob: src }, onProgress);
 }
 
+/** Frees the models' memory (hundreds of MB). Phones call this when leaving the camera pages so
+ *  the browser isn't killed in the background; models reload from the device cache next time. */
+export function disposeEngine() {
+  if (!worker || pending.size > 0) return;
+  worker.terminate();
+  worker = null;
+  warming = null;
+}
+
 /** "webgpu/webgpu", "wasm/wasm", … — which hardware the models run on. */
 export function engineBackend(): Promise<string> {
   return call<string>("backend");

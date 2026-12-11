@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -40,6 +40,8 @@ function StudentsPage() {
   const [photo, setPhoto] = useState<{ descriptor: number[]; modelVersion: string } | null>(null);
   const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; msg: string; ok: boolean } | null>(null);
   const enrollFn = useServerFn(enrollFace);
+  // On phones, free the face models' memory when leaving this page.
+  useEffect(() => () => { if (window.matchMedia("(pointer: coarse)").matches) import("@/lib/face-engine").then((m) => m.disposeEngine()).catch(() => {}); }, []);
   // Each photo analysis gets a number; a result arriving after the form was closed or another
   // photo was picked is thrown away, so a face can never end up on the wrong student.
   const photoJob = useRef(0);

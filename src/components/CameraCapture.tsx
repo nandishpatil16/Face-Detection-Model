@@ -1,0 +1,126 @@
+// In-page camera. Opening the phone's own camera app (an <input capture>) sends the browser to
+// the background, and Android often closes the tab to free memory — the page then reloads and
+// the photo is lost. Taking the picture inside the page avoids that entirely.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, RefreshCw, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  onCapture: (file: File) => void;
+  /** Called when the camera can't be used in the page (no permission, no camera, old browser). */
+  onUnavailable: (reason: string) => void;
+};
+
+type ImageCaptureLike = { takePhoto: () => Promise<Blob> };
+declare global { interface Window { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike } }
+
+export function CameraCapture({ open, onClose, onCapture, onUnavailable }: Props) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [facing, setFacing] = useState<"environment" | "user">("environment");
+  const [ready, setReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [flash, setFlash] = useState(false);
+  // Keep the latest callback without restarting the camera when the parent re-renders.
+  const unavailableRef = useRef(onUnavailable);
+  unavailableRef.current = onUnavailable;
+
+  const stop = useCallback(() => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setReady(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      if (!navigator.mediaDevices?.getUserMedia) return unavailableRef.current("This browser can't open the camera inside the page.");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+        });
+        if (cancelled) { stream.getTracks().forEach((t) => t.stop()); return; }
+        streamRef.current = stream;
+        const v = videoRef.current;
+        if (v) { v.srcObject = stream; await v.play().catch(() => {}); }
+        setReady(true);
+      } catch (e) {
+        const name = e instanceof DOMException ? e.name : "";
+        unavailableRef.current(name === "NotAllowedError"
+          ? "Camera permission was blocked. Allow camera access for this site in the browser settings, or use Upload photo."
+          : "The camera couldn't be started here.");
+      }
+    })();
+    return () => { cancelled = true; stop(); };
+  }, [open, facing, stop]);
+
+  // Back button / Escape closes the camera.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  async function shoot() {
+    const v = videoRef.current;
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!v || !track || busy) return;
+    setBusy(true);
+    setFlash(true);
+    setTimeout(() => setFlash(false), 150);
+    try {
+      let blob: Blob | null = null;
+      // Full-resolution still from the camera when the browser supports it (Chrome on Android).
+      if (window.ImageCapture) {
+        try { blob = await new window.ImageCapture(track).takePhoto(); } catch { blob = null; }
+      }
+      if (!blob) {
+        const c = document.createElement("canvas");
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        c.getContext("2d")!.drawImage(v, 0, 0);
+        blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/jpeg", 0.92));
+        c.width = c.height = 0;
+      }
+      if (!blob) throw new Error("capture failed");
+      stop();
+      onCapture(new File([blob], `class-${Date.now()}.jpg`, { type: blob.type || "image/jpeg" }));
+    } catch {
+      onUnavailable("The photo couldn't be taken. Try again, or use Upload photo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex flex-col bg-black text-white" role="dialog" aria-label="Camera">
+      <div className="flex items-center justify-between p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <Button variant="ghost" size="icon" className="text-white hover:bg-white/10 hover:text-white" aria-label="Close camera" onClick={onClose}><X className="h-6 w-6" /></Button>
+        <p className="text-sm text-white/80">Fit every row of students in the frame</p>
+        <Button variant="ghost" size="icon" className="text-white hover:bg-white/10 hover:text-white" aria-label="Switch camera"
+          onClick={() => { stop(); setFacing((f) => (f === "environment" ? "user" : "environment")); }}><RefreshCw className="h-5 w-5" /></Button>
+      </div>
+      <div className="relative flex-1 overflow-hidden">
+        <video ref={videoRef} playsInline muted autoPlay className="h-full w-full object-contain" />
+        {/* Rule-of-thirds guide */}
+        <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+          {Array.from({ length: 9 }).map((_, i) => <div key={i} className="border border-white/10" />)}
+        </div>
+        {!ready && <div className="absolute inset-0 grid place-items-center"><Loader2 className="h-8 w-8 animate-spin text-white/70" /></div>}
+        {flash && <div className="absolute inset-0 bg-white/70" />}
+      </div>
+      <div className="flex items-center justify-center p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <button type="button" aria-label="Take photo" disabled={!ready || busy} onClick={shoot}
+          className="grid h-[72px] w-[72px] place-items-center rounded-full border-4 border-white/90 transition active:scale-95 disabled:opacity-40">
+          <span className="block h-14 w-14 rounded-full bg-white" />
+        </button>
+      </div>
+    </div>
+  );
+}
