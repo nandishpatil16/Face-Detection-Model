@@ -12,7 +12,7 @@ describe("sms", () => {
 
   it("writes a short plain-alphabet message", () => {
     const m = absenceSms({ student: "Adinath", subject: "DBMS", className: "BE · Sec B · 3rd", date: "2026-12-12" });
-    expect(m).toBe("Dear Parent, Adinath was absent for DBMS (BE - Sec B - 3rd) on 12-12-2026. Please contact the class teacher if needed. -RollCall");
+    expect(m).toBe("Dear Parent, Adinath was absent for DBMS (BE - Sec B - 3rd) on 12-12-2026. Please contact the class teacher if needed. -ClassLens");
     expect(m.length).toBeLessThanOrEqual(160);
     expect(/[^\x20-\x7e]/.test(m)).toBe(false);
   });

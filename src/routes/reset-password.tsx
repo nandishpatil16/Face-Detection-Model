@@ -9,10 +9,10 @@ import { Label } from "@/components/ui/label";
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
     meta: [
-      { title: "Set a new password — RollCall" },
-      { name: "description", content: "Choose a new password for your RollCall account." },
-      { property: "og:title", content: "Set a new password — RollCall" },
-      { property: "og:description", content: "Choose a new password for your RollCall account." },
+      { title: "Set a new password — ClassLens" },
+      { name: "description", content: "Choose a new password for your ClassLens account." },
+      { property: "og:title", content: "Set a new password — ClassLens" },
+      { property: "og:description", content: "Choose a new password for your ClassLens account." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

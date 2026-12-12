@@ -25,7 +25,7 @@ import { phoneError, tidyPhone } from "@/lib/phone";
 import { confirmAction } from "@/components/ConfirmDialog";
 
 export const Route = createFileRoute("/_authenticated/students")({
-  head: () => ({ meta: [{ title: "Students — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Students — ClassLens" }] }),
   component: StudentsPage,
 });
 

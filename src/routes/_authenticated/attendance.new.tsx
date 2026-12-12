@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { clearPendingPhoto, loadPendingPhoto, savePendingPhoto } from "@/lib/pending-photo";
 
 export const Route = createFileRoute("/_authenticated/attendance/new")({
-  head: () => ({ meta: [{ title: "Take attendance — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Take attendance — ClassLens" }] }),
   component: TakeAttendance,
 });
 

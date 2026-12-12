@@ -5,7 +5,7 @@ import { PageHeader, EmptyState } from "@/components/PageHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const Route = createFileRoute("/_authenticated/audit")({
-  head: () => ({ meta: [{ title: "Audit log — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Audit log — ClassLens" }] }),
   component: Audit,
 });
 

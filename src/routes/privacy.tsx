@@ -3,10 +3,10 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 export const Route = createFileRoute("/privacy")({
   head: () => ({
     meta: [
-      { title: "Privacy & data retention — RollCall" },
-      { name: "description", content: "How RollCall handles biometric data, consent, retention and deletion." },
-      { property: "og:title", content: "Privacy & data retention — RollCall" },
-      { property: "og:description", content: "Consent, access control, retention and deletion policy for RollCall." },
+      { title: "Privacy & data retention — ClassLens" },
+      { name: "description", content: "How ClassLens handles biometric data, consent, retention and deletion." },
+      { property: "og:title", content: "Privacy & data retention — ClassLens" },
+      { property: "og:description", content: "Consent, access control, retention and deletion policy for ClassLens." },
     ],
   }),
   component: Privacy,

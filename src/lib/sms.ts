@@ -22,7 +22,7 @@ export function absenceSms(p: { student: string; subject: string; className: str
   const [y, m, d] = p.date.split("-");
   const when = y && m && d ? `${d}-${m}-${y}` : p.date;
   const clean = (s: string) => s.replace(/[·•]/g, "-").replace(/[–—]/g, "-").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
-  return clean(`Dear Parent, ${p.student} was absent for ${p.subject} (${p.className}) on ${when}. Please contact the class teacher if needed. -RollCall`);
+  return clean(`Dear Parent, ${p.student} was absent for ${p.subject} (${p.className}) on ${when}. Please contact the class teacher if needed. -ClassLens`);
 }
 
 export type SmsResult = { ok: true; requestId: string } | { ok: false; error: string };

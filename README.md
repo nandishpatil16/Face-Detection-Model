@@ -1,6 +1,6 @@
-# RollCall — Classroom photo attendance
+# ClassLens — Classroom photo attendance
 
-RollCall helps college staff take attendance from one classroom photo. A teacher selects a class, subject and date, uploads or captures a photo, reviews the proposed attendance, corrects it, and confirms the saved register.
+ClassLens helps college staff take attendance from one classroom photo. A teacher selects a class, subject and date, uploads or captures a photo, reviews the proposed attendance, corrects it, and confirms the saved register.
 
 ## Included
 
@@ -30,7 +30,7 @@ npm run dev
 
 Open `http://localhost:8080`.
 
-This package includes a `.env` file connected to the existing RollCall backend, so the current accounts and records remain available. Keep that file private and do not publish it to a public repository. For another backend, copy `.env.example` to `.env` and fill in your own values.
+This package includes a `.env` file connected to the existing ClassLens backend, so the current accounts and records remain available. Keep that file private and do not publish it to a public repository. For another backend, copy `.env.example` to `.env` and fill in your own values.
 
 ### Verify the project
 
@@ -124,8 +124,8 @@ Administrators can view account email addresses and send password-reset links. P
 
 ## Automatic SMS to parents (free)
 
-When attendance is saved, RollCall can text the parent of every absent student, for example
-"Dear Parent, Adinath was absent for DBMS (BE - Sec B - 3rd) on 12-12-2026. -RollCall".
+When attendance is saved, ClassLens can text the parent of every absent student, for example
+"Dear Parent, Adinath was absent for DBMS (BE - Sec B - 3rd) on 12-12-2026. -ClassLens".
 The free way uses the open-source app **SMS Gateway for Android**: the SMS go out from an
 Android phone's own SIM, using the plan's free SMS (most Indian plans include ~100 a day). Keep
 that phone switched on with mobile data or Wi-Fi.

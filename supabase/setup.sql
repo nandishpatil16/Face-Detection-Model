@@ -1,4 +1,4 @@
--- RollCall: full database setup for a NEW Supabase project.
+-- ClassLens: full database setup for a NEW Supabase project.
 -- Paste all of this into Supabase -> SQL Editor -> New query, then click Run. Run it once.
 
 -- ===== 0000_migration.sql =====

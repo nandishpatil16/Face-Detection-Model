@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
+import { ScanFace } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Brand({ className }: { className?: string }) {
   return (
     <span className={cn("flex items-center gap-2.5 font-semibold", className)}>
-      <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">RC</span>
-      RollCall
+      <span aria-hidden className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"><ScanFace className="h-[18px] w-[18px]" strokeWidth={2.25} /></span>
+      ClassLens
     </span>
   );
 }

@@ -38,7 +38,7 @@ const SECTIONS = [
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 export const Route = createFileRoute("/_authenticated/settings")({
-  head: () => ({ meta: [{ title: "Settings — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Settings — ClassLens" }] }),
   validateSearch: (s: Record<string, unknown>): { section?: SectionId } =>
     SECTIONS.some((x) => x.id === s["section"]) ? { section: s["section"] as SectionId } : {},
   component: SettingsPage,
@@ -67,7 +67,7 @@ function SettingsPage() {
     <>
       <div className={cn("mb-6 border-b pb-5", current && "hidden md:block")}>
         <h1 className="text-xl font-semibold md:text-2xl">Settings</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Manage your profile, preferences and how RollCall works for your institution.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Manage your profile, preferences and how ClassLens works for your institution.</p>
       </div>
       <div className="grid gap-6 md:grid-cols-[230px_1fr]">
         {/* Phone: full-width list; computer: side menu */}
@@ -88,7 +88,7 @@ function SettingsPage() {
               </li>
             ))}
           </ul>
-          <p className="mt-4 px-1 text-center text-xs text-muted-foreground md:hidden">RollCall · version {__BUILD_ID__.slice(0, 7)}</p>
+          <p className="mt-4 px-1 text-center text-xs text-muted-foreground md:hidden">ClassLens · version {__BUILD_ID__.slice(0, 7)}</p>
         </nav>
         <div className={cn("min-w-0 space-y-6", !current && "hidden md:block")}>
           <Link to="/settings" search={{}} className="-mt-2 mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground md:hidden">
@@ -149,7 +149,7 @@ function ProfileSection() {
   }
 
   return (
-    <Card title="Profile" description="How you appear in RollCall and on the reports you create."
+    <Card title="Profile" description="How you appear in ClassLens and on the reports you create."
       footer={<Button onClick={save} disabled={!dirty || saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save changes</Button>}>
       <div className="flex items-center gap-4">
         {me?.avatarUrl
@@ -215,7 +215,7 @@ function AccountSection() {
           </div>
         ) : <p className="text-sm text-muted-foreground">Nothing to change here.</p>}
       </Card>
-      <Card title="Sessions" description="Sign out of RollCall on this device, or on every device at once (for example if a phone was lost).">
+      <Card title="Sessions" description="Sign out of ClassLens on this device, or on every device at once (for example if a phone was lost).">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => signOut("local")}><LogOut className="mr-2 h-4 w-4" />Sign out</Button>
           <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => signOut("global")}><Shield className="mr-2 h-4 w-4" />Sign out everywhere</Button>
@@ -418,7 +418,7 @@ function AboutSection() {
   }
   return (
     <>
-      <Card title="RollCall">
+      <Card title="ClassLens">
         <Row label="Version" hint="Updates install automatically."><code className="rounded bg-muted px-2 py-1 text-xs">{__BUILD_ID__.slice(0, 7)}</code></Row>
         <Row label="Check for updates"><Button variant="outline" onClick={checkUpdate} disabled={checking}>{checking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}Check now</Button></Row>
         {(app.canPrompt || app.iosHint) && (

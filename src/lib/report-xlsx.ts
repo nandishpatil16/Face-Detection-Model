@@ -76,7 +76,7 @@ const dayName = (d: string) => parseDate(d).toLocaleDateString("en-IN", { weekda
 export async function downloadReportXlsx(report: Report, meta: Meta, fileName: string) {
   const { default: ExcelJS } = await import("exceljs");
   const wb = new ExcelJS.Workbook();
-  wb.creator = "RollCall";
+  wb.creator = "ClassLens";
   wb.created = new Date();
 
   // 1. Summary — one row per student, subject-wise attended/held, overall percentage.

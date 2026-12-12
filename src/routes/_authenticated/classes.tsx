@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/_authenticated/classes")({
-  head: () => ({ meta: [{ title: "Classes — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Classes — ClassLens" }] }),
   component: ClassesPage,
 });
 

@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/_authenticated/reports")({
-  head: () => ({ meta: [{ title: "Reports — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Reports — ClassLens" }] }),
   component: Reports,
 });
 

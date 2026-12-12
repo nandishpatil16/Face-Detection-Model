@@ -1,4 +1,4 @@
--- RollCall 0003: institution-wide settings (one row). Everyone signed in can read them;
+-- ClassLens 0003: institution-wide settings (one row). Everyone signed in can read them;
 -- only administrators can change them. Safe to run more than once.
 create table if not exists public.app_settings (
   id int primary key default 1 check (id = 1),

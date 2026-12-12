@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export const Route = createFileRoute("/_authenticated/secretpanel")({
-  head: () => ({ meta: [{ title: "Admin panel — RollCall" }, { name: "robots", content: "noindex, nofollow" }] }),
+  head: () => ({ meta: [{ title: "Admin panel — ClassLens" }, { name: "robots", content: "noindex, nofollow" }] }),
   component: SecretPanel,
 });
 

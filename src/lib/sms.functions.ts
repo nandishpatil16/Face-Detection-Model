@@ -91,6 +91,6 @@ export const sendTestSms = createServerFn({ method: "POST" })
     if (!p) return { ok: false, message: "Automatic SMS is not set up yet." };
     const number = indianMobile(data.phone);
     if (!number) return { ok: false, message: "Enter a valid 10-digit Indian mobile number." };
-    const r = await p.send(number, "RollCall test message: automatic absence SMS is working.");
+    const r = await p.send(number, "ClassLens test message: automatic absence SMS is working.");
     return r.ok ? { ok: true, message: `Test SMS sent to ${number}.` } : { ok: false, message: r.error };
   });

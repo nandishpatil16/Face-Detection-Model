@@ -32,7 +32,7 @@ export function absenceMessage(p: { student: string; subject: string; className:
   const [y, m, d] = p.date.split("-");
   const when = y && m && d ? `${d}-${m}-${y}` : p.date;
   return `Dear Parent, ${p.student} was ABSENT for ${p.subject} (${p.className}) on ${when}.` +
-    (p.teacher ? ` — ${p.teacher}` : "") + " (RollCall attendance)";
+    (p.teacher ? ` — ${p.teacher}` : "") + " (ClassLens attendance)";
 }
 
 export function whatsappLink(phone: string, text: string) {

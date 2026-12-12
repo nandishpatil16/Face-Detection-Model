@@ -16,7 +16,7 @@ import { isoDate, niceDate, parseDate } from "@/lib/report";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
-  head: () => ({ meta: [{ title: "Overview — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Overview — ClassLens" }] }),
   component: Dashboard,
 });
 
@@ -374,7 +374,7 @@ function InstallCard() {
     <div className="mb-6 flex items-start gap-3 rounded-lg border bg-card p-4">
       <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-lg" />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold">Install RollCall</p>
+        <p className="text-sm font-semibold">Install ClassLens</p>
         <p className="text-xs text-muted-foreground">
           {app.canPrompt ? "Add it to your home screen — opens full-screen like a normal app."
             : "On iPhone: tap Share, then “Add to Home Screen”."}

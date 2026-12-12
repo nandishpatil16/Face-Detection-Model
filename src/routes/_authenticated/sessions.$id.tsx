@@ -24,7 +24,7 @@ import { confirmAction } from "@/components/ConfirmDialog";
 import type { ResolvedFace } from "@/lib/matching";
 
 export const Route = createFileRoute("/_authenticated/sessions/$id")({
-  head: () => ({ meta: [{ title: "Review attendance — RollCall" }] }),
+  head: () => ({ meta: [{ title: "Review attendance — ClassLens" }] }),
   component: Review,
 });
 

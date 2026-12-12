@@ -11,10 +11,10 @@ import { Brand } from "@/components/PageHeader";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Sign in — RollCall" },
-      { name: "description", content: "Staff sign-in for RollCall classroom attendance." },
-      { property: "og:title", content: "Sign in — RollCall" },
-      { property: "og:description", content: "Staff sign-in for RollCall classroom attendance." },
+      { title: "Sign in — ClassLens" },
+      { name: "description", content: "Staff sign-in for ClassLens classroom attendance." },
+      { property: "og:title", content: "Sign in — ClassLens" },
+      { property: "og:description", content: "Staff sign-in for ClassLens classroom attendance." },
     ],
   }),
   component: AuthPage,
@@ -105,7 +105,7 @@ function AuthPage() {
             <Button className="w-full" disabled={busy}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{mode === "in" ? "Sign in" : "Create account"}</Button>
           </form>
           <p className="mt-6 text-center text-sm text-muted-foreground">
-            {mode === "in" ? "New to RollCall? " : "Already have an account? "}
+            {mode === "in" ? "New to ClassLens? " : "Already have an account? "}
             <button className="font-medium text-primary hover:underline" onClick={() => setMode(mode === "in" ? "up" : "in")}>
               {mode === "in" ? "Create an account" : "Sign in"}
             </button>

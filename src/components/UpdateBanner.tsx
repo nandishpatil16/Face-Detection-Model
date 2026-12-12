@@ -36,7 +36,7 @@ export function UpdateBanner() {
   return (
     <div className="no-print fixed inset-x-3 top-3 z-[70] mx-auto flex max-w-md items-center gap-3 rounded-lg border bg-card p-3 shadow-lg">
       <RefreshCw className="h-5 w-5 shrink-0 text-primary" />
-      <p className="flex-1 text-sm"><span className="font-medium">A new version of RollCall is ready.</span> Update to get the latest fixes.</p>
+      <p className="flex-1 text-sm"><span className="font-medium">A new version of ClassLens is ready.</span> Update to get the latest fixes.</p>
       <Button size="sm" onClick={() => location.reload()}>Update</Button>
     </div>
   );
