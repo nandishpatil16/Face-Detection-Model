@@ -47,3 +47,28 @@ export async function loadPendingPhoto(): Promise<File | null> {
 export async function clearPendingPhoto() {
   try { await run("readwrite", (s) => s.delete(KEY)); } catch { /* ignore */ }
 }
+
+// Face descriptors of an attendance session, kept on this device until the teacher confirms it.
+// After confirmation, the faces the teacher verified become extra references for those students
+// (see learnFromSession), so recognition adapts to how each student looks in real class photos.
+type StoredFace = { box: { x: number; y: number; w: number; h: number }; descriptor: Float32Array; quality: number };
+const FACES_MAX_AGE = 14 * 24 * 60 * 60 * 1000;
+
+export async function saveSessionFaces(sessionId: string, faces: { box: StoredFace["box"]; descriptor: number[]; quality: number }[]) {
+  try {
+    const data: StoredFace[] = faces.map((f) => ({ box: f.box, descriptor: Float32Array.from(f.descriptor), quality: f.quality }));
+    await run("readwrite", (s) => s.put({ at: Date.now(), faces: data }, `faces:${sessionId}`));
+  } catch { /* storage unavailable: learning is skipped */ }
+}
+
+export async function loadSessionFaces(sessionId: string): Promise<{ box: StoredFace["box"]; descriptor: number[]; quality: number }[] | null> {
+  try {
+    const v = (await run("readonly", (s) => s.get(`faces:${sessionId}`))) as { at: number; faces: StoredFace[] } | undefined;
+    if (!v || Date.now() - v.at > FACES_MAX_AGE) return null;
+    return v.faces.map((f) => ({ box: f.box, descriptor: Array.from(f.descriptor), quality: f.quality }));
+  } catch { return null; }
+}
+
+export async function clearSessionFaces(sessionId: string) {
+  try { await run("readwrite", (s) => s.delete(`faces:${sessionId}`)); } catch { /* ignore */ }
+}

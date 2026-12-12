@@ -82,7 +82,7 @@ async function decodeAny(file: Blob, maxSide: number): Promise<Decoded> {
 }
 
 /** Decodes (respecting phone rotation), downscales and re-encodes a photo as a JPEG blob. */
-export async function prepareImage(file: Blob, maxSide = 2000) {
+export async function prepareImage(file: Blob, maxSide = 2000, quality = 0.9) {
   const img = await decodeAny(file, maxSide);
   try {
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
@@ -95,7 +95,7 @@ export async function prepareImage(file: Blob, maxSide = 2000) {
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(img.source, 0, 0, w, h);
     const blob: Blob = await new Promise((res, rej) =>
-      canvas.toBlob((b) => (b ? res(b) : rej(new Error("Could not process the photo — the phone may be low on memory. Close other apps and try again."))), "image/jpeg", 0.9),
+      canvas.toBlob((b) => (b ? res(b) : rej(new Error("Could not process the photo — the phone may be low on memory. Close other apps and try again."))), "image/jpeg", quality),
     );
     canvas.width = canvas.height = 0;
     return { blob, width: w, height: h };

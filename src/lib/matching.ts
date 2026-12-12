@@ -138,3 +138,108 @@ export function assignFaces(
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Whole-class matching (ClassLens v3)
+//
+// 1. Every face is scored against every student: the best of the student's reference templates
+//    and of their mean template (the mean is steadier for blurry, distant faces).
+// 2. Students are assigned to faces with the Hungarian algorithm: the globally best one-to-one
+//    assignment, so 70 similar-looking students cannot "steal" each other's faces.
+// 3. A match is only auto-accepted when it is both similar enough AND clearly ahead of the next
+//    most similar student (margin). Close calls go to the teacher for review instead of guessing.
+//    Small, low-detail faces need a larger margin.
+// ---------------------------------------------------------------------------------------------
+
+export type ClassFaceInput = { box: Box; descriptor: number[]; quality?: number | null | undefined };
+
+/** Templates learned from confirmed class photos are stored under this version tag. */
+export const LEARNED_VERSION = `${MODEL_VERSION}:class`;
+export const LEARN_RULES = { minQuality: 0.15, minRefSimilarity: 0.2, perStudent: 3 };
+
+export const MATCH_RULES = {
+  accept: 0.4, // similarity that is a confident match on its own
+  acceptWithMargin: 0.3, // lower similarity accepted when it clearly beats every other student
+  margin: 0.1, // required lead over the runner-up for acceptWithMargin
+  review: 0.24, // below this a face is unknown
+};
+
+function mean(templates: number[][]): number[] {
+  const m = new Array<number>(templates[0]!.length).fill(0);
+  for (const t of templates) for (let i = 0; i < t.length; i++) m[i]! += t[i]!;
+  let n = 0; for (const x of m) n += x * x; n = Math.sqrt(n) || 1;
+  return m.map((x) => x / n);
+}
+
+export function scoreMatrix(descriptors: number[][], gallery: Map<string, number[][]>) {
+  const ids = [...gallery.keys()];
+  const refs = ids.map((id) => {
+    const ts = gallery.get(id)!;
+    return ts.length > 1 ? [...ts, mean(ts)] : ts;
+  });
+  const S = descriptors.map((d) => refs.map((ts) => { let s = -1; for (const t of ts) s = Math.max(s, similarity(d, t)); return s; }));
+  return { ids, S };
+}
+
+/** Hungarian algorithm (maximisation) on an n x m matrix; returns column per row or -1. */
+export function hungarian(W: number[][]): number[] {
+  const n = W.length, m = n ? W[0]!.length : 0;
+  if (!n || !m) return W.map(() => -1);
+  const N = Math.max(n, m);
+  let max = 0; for (const r of W) for (const v of r) max = Math.max(max, v);
+  // Square cost matrix (minimisation), padded with zero-weight dummies.
+  const cost = (i: number, j: number) => (i < n && j < m ? max - W[i]![j]! : max);
+  const u = new Float64Array(N + 1), v = new Float64Array(N + 1), p = new Int32Array(N + 1), way = new Int32Array(N + 1);
+  for (let i = 1; i <= N; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Float64Array(N + 1).fill(Infinity), used = new Uint8Array(N + 1);
+    do {
+      used[j0] = 1;
+      const i0 = p[j0]!;
+      let delta = Infinity, j1 = 0;
+      for (let j = 1; j <= N; j++) {
+        if (used[j]) continue;
+        const cur = cost(i0 - 1, j - 1) - u[i0]! - v[j]!;
+        if (cur < minv[j]!) { minv[j] = cur; way[j] = j0; }
+        if (minv[j]! < delta) { delta = minv[j]!; j1 = j; }
+      }
+      for (let j = 0; j <= N; j++) {
+        if (used[j]) { u[p[j]!]! += delta; v[j]! -= delta; } else minv[j]! -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { const j1 = way[j0]!; p[j0] = p[j1]!; j0 = j1; } while (j0);
+  }
+  const out = new Array<number>(n).fill(-1);
+  for (let j = 1; j <= N; j++) if (p[j]! >= 1 && p[j]! <= n && j <= m) out[p[j]! - 1] = j - 1;
+  return out;
+}
+
+export function matchClass(
+  faces: ClassFaceInput[],
+  gallery: Map<string, number[][]>,
+  rules = MATCH_RULES,
+  allowedStudentIds?: Set<string>,
+): ResolvedFace[] {
+  const allowed = new Map([...gallery].filter(([id]) => !allowedStudentIds || allowedStudentIds.has(id)));
+  const { ids, S } = scoreMatrix(faces.map((f) => f.descriptor), allowed);
+  // Only pairs that could at least be reviewed take part in the assignment.
+  const W = S.map((row) => row.map((s) => (s >= rules.review ? s - rules.review + 1e-3 : 0)));
+  const col = hungarian(W);
+  return faces.map((f, i) => {
+    const row = S[i] ?? [];
+    const best = row.length ? Math.max(...row) : null;
+    const j = col[i]!;
+    if (j < 0 || W[i]![j]! <= 0) return { box: f.box, student_id: null, similarity: best, state: "unknown" as const };
+    const s = row[j]!;
+    // Lead over the runner-up: other students for this face, and other faces for this student.
+    let other = -1;
+    row.forEach((x, k) => { if (k !== j) other = Math.max(other, x); });
+    S.forEach((r, k) => { if (k !== i) other = Math.max(other, r[j]!); });
+    const q = f.quality ?? 1;
+    const need = rules.margin * (q < 0.3 ? 1.5 : 1);
+    const confident = s >= rules.accept ? s - other >= need * 0.5 : s >= rules.acceptWithMargin && s - other >= need;
+    return { box: f.box, student_id: ids[j]!, similarity: s, state: confident ? ("matched" as const) : ("uncertain" as const) };
+  });
+}

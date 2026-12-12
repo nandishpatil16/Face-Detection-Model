@@ -2,7 +2,8 @@
 // Face engine worker: everything heavy (model download, image decoding, SCRFD-10G detection and
 // ArcFace R50 embedding) runs here, off the page's main thread, so the UI never freezes.
 // Talks to src/lib/face-engine.ts through postMessage.
-import { arcfaceInput, decodeScrfd, detectorInputFromSquare, fuseEmbeddings, nms, type Detection, type RGBA } from "./face-core";
+import { decodeScrfd, detectorInputFromSquare, type RGBA } from "./face-core";
+import { CLASS_MAX_SIDE, detectClassFaces, referenceEmbedding, type FaceEngine } from "./face-pipeline";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -11,8 +12,7 @@ const DET_URL = `${HF}/det_10g.onnx`; // ~17 MB
 const REC_URL = `${HF}/w600k_r50.onnx`; // ~174 MB, cached after first use
 const ORT_VERSION = "1.31.1"; // keep in step with package.json
 const CACHE = "rollcall-models-v2";
-const REF_SIZE = 640; // reference photos: one clear face
-const CLASS_SIZE = 1280; // classroom photos: one high-resolution pass finds small back-row faces
+const REF_SIZE = 640; // detector warm-up size
 
 type Ort = typeof import("onnxruntime-web");
 type Session = import("onnxruntime-web").InferenceSession;
@@ -99,10 +99,19 @@ function loadEngine(): Promise<Engine> {
   return engine;
 }
 
-async function decode(blob: Blob) {
-  try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch { /* retry plain */ }
-  try { return await createImageBitmap(blob); }
-  catch { throw new Error("This photo couldn't be read on this device. Try again, or upload a JPG/PNG copy."); }
+async function decode(blob: Blob, maxSide: number) {
+  let bmp: ImageBitmap;
+  try { bmp = await createImageBitmap(blob, { imageOrientation: "from-image" }); }
+  catch {
+    try { bmp = await createImageBitmap(blob); }
+    catch { throw new Error("This photo couldn't be read on this device. Try again, or upload a JPG/PNG copy."); }
+  }
+  const long = Math.max(bmp.width, bmp.height);
+  if (long <= maxSide) return bmp;
+  const k = maxSide / long;
+  const small = await createImageBitmap(bmp, { resizeWidth: Math.round(bmp.width * k), resizeHeight: Math.round(bmp.height * k), resizeQuality: "high" });
+  bmp.close();
+  return small;
 }
 
 function pixels(bmp: ImageBitmap): RGBA {
@@ -113,76 +122,57 @@ function pixels(bmp: ImageBitmap): RGBA {
   return { data, width, height };
 }
 
-async function detect(e: Engine, bmp: ImageBitmap, size: number, threshold: number): Promise<Detection[]> {
-  // Let the GPU-backed canvas do the high-quality resize, then pad to a square.
-  const scale = size / Math.max(bmp.width, bmp.height);
-  const c = new OffscreenCanvas(size, size);
-  const ctx = c.getContext("2d", { willReadFrequently: true })!;
-  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(bmp, 0, 0, Math.round(bmp.width * scale), Math.round(bmp.height * scale));
-  const input = detectorInputFromSquare(ctx.getImageData(0, 0, size, size).data, size);
-  const out = await e.det.run({ [e.det.inputNames[0]!]: new e.ort.Tensor("float32", input, [1, 3, size, size]) });
-  const arrays = e.det.outputNames.map((n) => out[n]!.data as Float32Array);
-  const dets = decodeScrfd(arrays, size, scale, { x: 0, y: 0, w: bmp.width, h: bmp.height }, threshold);
-  for (const n of e.det.outputNames) out[n]!.dispose?.();
-  return nms(dets, 0.4);
-}
-
-async function embed(e: Engine, img: RGBA, kps: number[], flip: boolean): Promise<number[]> {
-  const both = arcfaceInput(img, kps, flip);
-  const plane = 3 * 112 * 112;
-  const cat = new Float32Array((flip ? 2 : 1) * 512);
-  for (let k = 0; k < (flip ? 2 : 1); k++) {
-    const t = new e.ort.Tensor("float32", both.slice(k * plane, (k + 1) * plane), [1, 3, 112, 112]);
-    const out = await e.rec.run({ [e.rec.inputNames[0]!]: t });
-    const o = out[e.rec.outputNames[0]!]!;
-    cat.set(o.data as Float32Array, k * 512);
-    o.dispose?.();
-  }
-  return fuseEmbeddings(cat);
+/** Adapts the ONNX models to the shared pipeline. Resizing uses the (GPU-backed) canvas. */
+function pipelineEngine(e: Engine, src: ImageBitmap): FaceEngine {
+  const canvases = new Map<number, OffscreenCanvasRenderingContext2D>();
+  const square = (size: number) => {
+    let ctx = canvases.get(size);
+    if (!ctx) {
+      ctx = new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      canvases.set(size, ctx);
+    }
+    return ctx;
+  };
+  return {
+    async detectRegion(_img, r, size, threshold) {
+      const scale = size / Math.max(r.w, r.h);
+      const ctx = square(size);
+      ctx.fillStyle = "#000"; ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, Math.round(r.w * scale), Math.round(r.h * scale));
+      const input = detectorInputFromSquare(ctx.getImageData(0, 0, size, size).data, size);
+      const out = await e.det.run({ [e.det.inputNames[0]!]: new e.ort.Tensor("float32", input, [1, 3, size, size]) });
+      const arrays = e.det.outputNames.map((n) => out[n]!.data as Float32Array);
+      const dets = decodeScrfd(arrays, size, scale, r, threshold);
+      for (const n of e.det.outputNames) out[n]!.dispose?.();
+      return dets;
+    },
+    async embedBatch(input) {
+      const n = input.length / (3 * 112 * 112);
+      const out = await e.rec.run({ [e.rec.inputNames[0]!]: new e.ort.Tensor("float32", input, [n, 3, 112, 112]) });
+      const o = out[e.rec.outputNames[0]!]!;
+      const data = new Float32Array(o.data as Float32Array);
+      o.dispose?.();
+      return data;
+    },
+  };
 }
 
 async function detectFaces(blob: Blob, minConfidence: number) {
   const e = await loadEngine();
-  const bmp = await decode(blob);
-  progress("Finding faces");
-  const size = Math.max(bmp.width, bmp.height) <= REF_SIZE ? REF_SIZE : CLASS_SIZE;
-  const dets = (await detect(e, bmp, size, minConfidence))
-    .filter((d) => Math.hypot(d.kps[2]! - d.kps[0]!, d.kps[3]! - d.kps[1]!) >= 8) // too tiny to identify
-    .slice(0, 150);
-  const img = pixels(bmp);
-  const W = bmp.width, H = bmp.height;
-  bmp.close();
-  const faces = [];
-  for (let i = 0; i < dets.length; i++) {
-    progress(`Reading faces ${i + 1} of ${dets.length}`);
-    const d = dets[i]!;
-    const x1 = Math.max(0, d.x1), y1 = Math.max(0, d.y1), x2 = Math.min(W, d.x2), y2 = Math.min(H, d.y2);
-    faces.push({ box: { x: x1 / W, y: y1 / H, w: (x2 - x1) / W, h: (y2 - y1) / H }, score: d.score, descriptor: await embed(e, img, d.kps, false) });
-  }
-  return faces;
+  const bmp = await decode(blob, CLASS_MAX_SIDE);
+  try {
+    const img = pixels(bmp);
+    return await detectClassFaces(pipelineEngine(e, bmp), img, minConfidence, progress);
+  } finally { bmp.close(); }
 }
 
 async function extractReference(blob: Blob) {
   const e = await loadEngine();
-  const bmp = await decode(blob);
+  const bmp = await decode(blob, 1600);
   progress("Checking face");
-  const dets = await detect(e, bmp, REF_SIZE, 0.5);
-  if (dets.length === 0) { bmp.close(); return { ok: false, reason: "No face found. Use a clear, front-facing photo." }; }
-  dets.sort((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1));
-  const main = dets[0]!;
-  const mainW = main.x2 - main.x1;
-  const others = dets.slice(1).filter((d) => d.x2 - d.x1 > mainW * 0.5);
-  if (others.length) { bmp.close(); return { ok: false, reason: `Found ${others.length + 1} faces — use a photo with only this student.` }; }
-  if (main.score < 0.6) { bmp.close(); return { ok: false, reason: "Face is unclear. Use a sharper, front-facing photo." }; }
-  if (Math.min(mainW, main.y2 - main.y1) < 60) { bmp.close(); return { ok: false, reason: "Face is too small. Move closer or crop the photo." }; }
-  const [lx, , rx, , nx] = main.kps as [number, number, number, number, number];
-  const yaw = (nx - lx) / ((rx - lx) || 1);
-  if (yaw < 0.15 || yaw > 0.85) { bmp.close(); return { ok: false, reason: "Face is turned away. Use a front-facing photo." }; }
-  const img = pixels(bmp);
-  bmp.close();
-  return { ok: true, descriptor: await embed(e, img, main.kps, true) };
+  try { return await referenceEmbedding(pipelineEngine(e, bmp), pixels(bmp)); }
+  finally { bmp.close(); }
 }
 
 // One job at a time keeps memory low and progress messages in order.
@@ -195,7 +185,7 @@ self.onmessage = (ev: MessageEvent<{ id: number; type: "warm" | "detect" | "refe
       let result: unknown;
       if (type === "warm") { await loadEngine(); result = true; }
       else if (type === "backend") { const e = await loadEngine(); result = `${e.det.backend}/${e.rec.backend}`; }
-      else if (type === "detect") result = await detectFaces(blob!, minConfidence ?? 0.45);
+      else if (type === "detect") result = await detectFaces(blob!, minConfidence ?? 0.4);
       else result = await extractReference(blob!);
       self.postMessage({ id, result });
     } catch (e) {

@@ -18,7 +18,11 @@ type Props = {
   hint?: string;
 };
 
-type ImageCaptureLike = { takePhoto: () => Promise<Blob> };
+type Range = { max?: number } | undefined;
+type ImageCaptureLike = {
+  takePhoto: (settings?: { imageWidth?: number; imageHeight?: number }) => Promise<Blob>;
+  getPhotoCapabilities?: () => Promise<{ imageWidth?: Range; imageHeight?: Range }>;
+};
 declare global { interface Window { ImageCapture?: new (track: MediaStreamTrack) => ImageCaptureLike } }
 
 export function CameraCapture({ open, onClose, onCapture, onUnavailable, initialFacing = "environment", hint = "Fit every row of students in the frame" }: Props) {
@@ -94,8 +98,18 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable, initial
       // On some Android phones takePhoto() never resolves or returns an empty photo, so give it a
       // few seconds and fall back to a frame from the live preview.
       if (window.ImageCapture) {
-        const timeout = new Promise<null>((r) => setTimeout(() => r(null), 5000));
-        try { blob = await Promise.race([new window.ImageCapture(track).takePhoto(), timeout]); } catch { blob = null; }
+        const timeout = new Promise<null>((r) => setTimeout(() => r(null), 8000));
+        const shoot = async () => {
+          const ic = new window.ImageCapture!(track);
+          // Ask for the sensor's largest still: more pixels per distant face.
+          try {
+            const caps = await ic.getPhotoCapabilities?.();
+            const w = caps?.imageWidth?.max, h = caps?.imageHeight?.max;
+            if (w && h) return await ic.takePhoto({ imageWidth: w, imageHeight: h });
+          } catch { /* fall through to the default size */ }
+          return ic.takePhoto();
+        };
+        try { blob = await Promise.race([shoot(), timeout]); } catch { blob = null; }
         if (blob && blob.size === 0) blob = null;
       }
       if (!blob) {

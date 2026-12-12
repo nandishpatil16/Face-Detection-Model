@@ -1,7 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { matchClassFaces } from "@/lib/recognition.functions";
+import { learnFromSession, matchClassFaces } from "@/lib/recognition.functions";
+import { clearSessionFaces, loadSessionFaces } from "@/lib/pending-photo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2, Share2, Copy } from "lucide-react";
@@ -38,6 +39,7 @@ function Review() {
   const navigate = useNavigate();
   const { data: me } = useMe();
   const match = useServerFn(matchClassFaces);
+  const learn = useServerFn(learnFromSession);
   const [scanning, setScanning] = useState(false);
   const [scanStep, setScanStep] = useState<string | null>(null);
   async function rescan(url: string) {
@@ -195,6 +197,15 @@ function Review() {
       const { error } = await supabase.from("attendance_sessions").update({ status: "confirmed" }).eq("id", id);
       if (error) return void toast.error(`Could not save: ${error.message}`);
     } finally { setSaving(false); }
+    // Self-learning: the faces the teacher has just confirmed become extra references, so the
+    // next photo of this class is recognised more accurately. Runs quietly in the background.
+    void (async () => {
+      const stored = await loadSessionFaces(id);
+      if (!stored || stored.length !== faces.length) return;
+      const items = faces.flatMap((f, i) => (f.student_id ? [{ studentId: f.student_id, descriptor: stored[i]!.descriptor, quality: stored[i]!.quality }] : []));
+      if (items.length) await learn({ data: { sessionId: id, faces: items } });
+      await clearSessionFaces(id);
+    })().catch(() => {});
     const finalRecords = records.map((r) => (undecided.some((u) => u.id === r.id) ? { ...r, attendance_status: "absent" } : r));
     const absentees = finalRecords.filter((r) => r.attendance_status === "absent");
     const reachable = absentees.filter((r) => r.students?.parent_phone).length;

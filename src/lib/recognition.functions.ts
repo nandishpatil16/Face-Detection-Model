@@ -5,7 +5,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { syncRoster } from "./roster";
-import { DEFAULT_THRESHOLD, MODEL_VERSION, assignFaces, proposeStatuses, resolveFaces, type RawFace } from "./matching";
+import { DEFAULT_THRESHOLD, LEARNED_VERSION, LEARN_RULES, MODEL_VERSION, matchClass, proposeStatuses, similarity } from "./matching";
 
 const descriptor = z.array(z.number().finite()).length(512);
 const box = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -65,10 +65,9 @@ export const deleteEmbeddings = createServerFn({ method: "POST" })
 export const matchClassFaces = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ box, descriptor })).max(150) }).parse(d),
+    z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ box, descriptor, quality: z.number().min(0).max(1).optional() })).max(200) }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    const threshold = Number(process.env["ARCFACE_THRESHOLD"] ?? DEFAULT_THRESHOLD);
     // Independent lookups run together instead of one after another.
     const [, { data: session }] = await Promise.all([
       assertStaff(context.supabase, context.userId),
@@ -82,13 +81,12 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const gallery = new Map<string, number[][]>();
     if (consented.length) {
-      const { data: embs } = await supabaseAdmin.from("face_embeddings").select("student_id, embedding").in("student_id", consented).eq("model_version", MODEL_VERSION);
+      const { data: embs } = await supabaseAdmin.from("face_embeddings").select("student_id, embedding").in("student_id", consented).in("model_version", [MODEL_VERSION, LEARNED_VERSION]);
       for (const e of embs ?? []) gallery.set(e.student_id, [...(gallery.get(e.student_id) ?? []), e.embedding]);
     }
 
-    const assigned = assignFaces(data.faces.map((f) => f.descriptor), gallery);
-    const raw: RawFace[] = data.faces.map((f, i) => ({ box: f.box, ...assigned[i]! }));
-    const faces = resolveFaces(raw, threshold, new Set(gallery.keys()));
+    // Whole-class assignment with quality-aware, margin-checked acceptance (see matching.ts).
+    const faces = matchClass(data.faces, gallery);
     const proposed = proposeStatuses((students ?? []).map((s) => s.id), faces);
 
     // Proposed absences stay unverified: the teacher must explicitly confirm each one
@@ -114,4 +112,46 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     if (failed) return { ok: false, matched: 0, message: `Could not save ${failed} recognition result(s). Please try again.` };
     const matched = faces.filter((f) => f.state === "matched").length;
     return { ok: true, matched, enrolled: gallery.size, message: `${faces.length} faces found, ${matched} matched.` };
+  });
+
+/**
+ * Self-learning: after a session is confirmed, faces the teacher verified become extra references
+ * for those students ("learned" templates, at most LEARN_RULES.perStudent each, newest kept).
+ * Real class photos differ from the enrolment photo (distance, angle, light), so each confirmed
+ * session makes the next recognition of that class more accurate.
+ */
+export const learnFromSession = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d) =>
+    z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ studentId: z.string().uuid(), descriptor, quality: z.number().min(0).max(1) })).max(200) }).parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    await assertStaff(context.supabase, context.userId);
+    const { data: session } = await context.supabase.from("attendance_sessions").select("id, class_id, status").eq("id", data.sessionId).single();
+    if (!session || session.status !== "confirmed") return { ok: false, learned: 0 };
+    const { data: records } = await context.supabase.from("attendance_records")
+      .select("student_id, attendance_status, students(biometric_consent)").eq("session_id", session.id);
+    const presentConsented = new Set((records ?? [])
+      .filter((r) => r.attendance_status === "present" && (r.students as { biometric_consent?: boolean } | null)?.biometric_consent)
+      .map((r) => r.student_id));
+    const candidates = data.faces.filter((f) => presentConsented.has(f.studentId) && f.quality >= LEARN_RULES.minQuality);
+    if (!candidates.length) return { ok: true, learned: 0 };
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const ids = [...new Set(candidates.map((f) => f.studentId))];
+    const { data: embs } = await supabaseAdmin.from("face_embeddings")
+      .select("id, student_id, embedding, model_version, created_at").in("student_id", ids).in("model_version", [MODEL_VERSION, LEARNED_VERSION]);
+    let learned = 0;
+    for (const f of candidates) {
+      const mine = (embs ?? []).filter((e) => e.student_id === f.studentId);
+      const refs = mine.filter((e) => e.model_version === MODEL_VERSION);
+      // Safety: the face must still resemble the student's own enrolment photos.
+      if (!refs.length || Math.max(...refs.map((e) => similarity(f.descriptor, e.embedding))) < LEARN_RULES.minRefSimilarity) continue;
+      const { error } = await supabaseAdmin.from("face_embeddings").insert({ student_id: f.studentId, embedding: f.descriptor, model_version: LEARNED_VERSION });
+      if (error) continue;
+      learned++;
+      const old = mine.filter((e) => e.model_version === LEARNED_VERSION).sort((x, y) => x.created_at.localeCompare(y.created_at));
+      const excess = old.length + 1 - LEARN_RULES.perStudent;
+      if (excess > 0) await supabaseAdmin.from("face_embeddings").delete().in("id", old.slice(0, excess).map((e) => e.id));
+    }
+    return { ok: true, learned };
   });

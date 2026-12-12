@@ -1,12 +1,12 @@
-// Page-side face engine API. All heavy work (model download, decoding, SCRFD-10G detection and
-// ArcFace R50 embedding) runs in a background worker (face-worker.ts), so the page stays smooth.
+// Page-side face engine API. All heavy work (model download, decoding, tiled SCRFD-10G detection
+// and ArcFace R50 embedding, see face-pipeline.ts) runs in a background worker (face-worker.ts), so the page stays smooth.
 // Import this module dynamically from event handlers only — never at SSR module scope.
 import type { Box } from "./matching";
 import { MODEL_VERSION } from "./matching";
 
 export { MODEL_VERSION };
 export type Progress = (msg: string) => void;
-export type DetectedFace = { box: Box; descriptor: number[]; score: number };
+export type DetectedFace = { box: Box; descriptor: number[]; score: number; quality: number };
 
 type Reply = { id: number; progress?: string; result?: unknown; error?: string };
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; onProgress?: Progress | undefined };
@@ -55,7 +55,7 @@ export function loadEngine(onProgress?: Progress): Promise<unknown> {
 }
 
 /** Detects and embeds every face in a classroom photo. */
-export function detectFaces(src: Blob, minConfidence = 0.45, onProgress?: Progress): Promise<DetectedFace[]> {
+export function detectFaces(src: Blob, minConfidence = 0.4, onProgress?: Progress): Promise<DetectedFace[]> {
   return call<DetectedFace[]>("detect", { blob: src, minConfidence }, onProgress);
 }
 

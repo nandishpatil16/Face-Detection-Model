@@ -15,7 +15,7 @@ import { matchClassFaces } from "@/lib/recognition.functions";
 import { prepareImage, validateImageFile } from "@/lib/image";
 import { syncRoster } from "@/lib/roster";
 import { cn } from "@/lib/utils";
-import { clearPendingPhoto, loadPendingPhoto, savePendingPhoto } from "@/lib/pending-photo";
+import { clearPendingPhoto, loadPendingPhoto, savePendingPhoto, saveSessionFaces } from "@/lib/pending-photo";
 
 export const Route = createFileRoute("/_authenticated/attendance/new")({
   head: () => ({ meta: [{ title: "Take attendance — ClassLens" }] }),
@@ -30,7 +30,7 @@ const isPhone = () => typeof window !== "undefined" && window.matchMedia("(point
 const STAGES = ["Preparing photo", "Creating session", "Finding faces", "Matching", "Saving photo"] as const;
 function stageIndex(step: string | null) {
   if (!step) return -1;
-  if (/^(Detecting|Finding|Loading|Downloading|Starting|Reading)/i.test(step)) return 2;
+  if (/^(Detecting|Finding|Loading|Downloading|Starting|Reading|Scanning|Sharpening)/i.test(step)) return 2;
   const i = STAGES.findIndex((s) => step.startsWith(s.split(" ")[0]!));
   return i;
 }
@@ -144,10 +144,15 @@ function TakeAttendance() {
     running.current = true;
     try {
       // Open the photo first: if it can't be read, no empty session is created.
+      // Faces are analysed at (almost) full camera resolution, so back-row students keep their
+      // detail; a smaller copy is what gets uploaded and shown.
       let img: Awaited<ReturnType<typeof prepareImage>> | null = null;
+      let analysis: Blob | null = null;
       if (withPhoto && file) {
         setStep("Preparing photo");
-        img = await prepareImage(file, 2000);
+        const full = await prepareImage(file, 4096, 0.95);
+        analysis = full.blob;
+        img = Math.max(full.width, full.height) > 2000 ? await prepareImage(full.blob, 2000) : full;
       }
       setStep("Creating session");
       const session = await createSession();
@@ -165,9 +170,10 @@ function TakeAttendance() {
         try {
           setStep("Finding faces");
           const { detectFaces } = await import("@/lib/face-engine");
-          const faces = await detectFaces(img.blob, undefined, setStep);
+          const faces = await detectFaces(analysis ?? img.blob, undefined, setStep);
           setStep(`Matching ${faces.length} faces`);
-          const r = await match({ data: { sessionId: session.id, faces: faces.map((f) => ({ box: f.box, descriptor: f.descriptor })) } });
+          const r = await match({ data: { sessionId: session.id, faces: faces.map((f) => ({ box: f.box, descriptor: f.descriptor, quality: f.quality })) } });
+          void saveSessionFaces(session.id, faces);
           if (r.ok && "enrolled" in r && r.enrolled === 0) toast.warning(`${faces.length} faces found, but no student in this class has a saved face photo yet. Add a photo for each student on the Students page, then try again.`);
           else if (r.ok) toast.success(r.message);
           else toast.error(r.message);
@@ -257,6 +263,11 @@ function TakeAttendance() {
                 <ScanFace className="h-9 w-9 text-muted-foreground" />
                 <p className="mt-3 text-sm font-medium">Add a photo of the class</p>
                 <p className="mt-1 max-w-sm text-xs text-muted-foreground">Stand at the front, include every row, keep faces visible and avoid backlight.</p>
+                <ul className="mt-3 max-w-sm space-y-1 text-left text-xs text-muted-foreground">
+                  <li>• <span className="font-medium text-foreground">Big class?</span> Hold the phone sideways and stand a little higher (on the platform) so back rows aren&apos;t hidden.</li>
+                  <li>• Use the normal 1× lens, not 0.5× wide — wide makes distant faces tiny.</li>
+                  <li>• Ask students to look up for 2 seconds. Even far-away faces are found.</li>
+                </ul>
                 <div className="mt-5 grid w-full max-w-sm grid-cols-1 gap-2 sm:grid-cols-2">
                   <Button className="h-12 text-base sm:h-11 sm:text-sm" onClick={takePhoto}><Camera className="mr-2 h-5 w-5 sm:h-4 sm:w-4" />Take photo</Button>
                   <Button className="h-12 text-base sm:h-11 sm:text-sm" variant="outline" onClick={() => upRef.current?.click()}><ImageUp className="mr-2 h-5 w-5 sm:h-4 sm:w-4" /><span className="sm:hidden">Choose from gallery</span><span className="hidden sm:inline">Upload photo</span></Button>
