@@ -9,7 +9,7 @@ import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
 import { classLabel, useMe } from "@/hooks/use-session";
 import { useAppSettings } from "@/hooks/use-settings";
-import { EmptyState } from "@/components/PageHeader";
+import { EmptyState, LogoMark } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { isoDate, niceDate, parseDate } from "@/lib/report";
@@ -372,7 +372,7 @@ function InstallCard() {
   const dismiss = () => { localStorage.setItem("rc-install-dismissed", "1"); setHidden(true); };
   return (
     <div className="mb-6 flex items-start gap-3 rounded-lg border bg-card p-4">
-      <img src="/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-lg" />
+      <LogoMark className="h-10 w-10" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">Install ClassLens</p>
         <p className="text-xs text-muted-foreground">

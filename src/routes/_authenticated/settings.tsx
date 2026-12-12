@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { LogoMark } from "@/components/PageHeader";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -418,7 +419,14 @@ function AboutSection() {
   }
   return (
     <>
-      <Card title="ClassLens">
+      <Card title="About">
+        <div className="flex items-center gap-4">
+          <LogoMark className="h-14 w-14" />
+          <div>
+            <p className="text-lg font-semibold tracking-tight">Class<span className="text-primary">Lens</span></p>
+            <p className="text-sm text-muted-foreground">Attendance for the whole class from one photo.</p>
+          </div>
+        </div>
         <Row label="Version" hint="Updates install automatically."><code className="rounded bg-muted px-2 py-1 text-xs">{__BUILD_ID__.slice(0, 7)}</code></Row>
         <Row label="Check for updates"><Button variant="outline" onClick={checkUpdate} disabled={checking}>{checking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}Check now</Button></Row>
         {(app.canPrompt || app.iosHint) && (

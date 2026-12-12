@@ -1,12 +1,38 @@
-import type { ReactNode } from "react";
-import { ScanFace } from "lucide-react";
+import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-export function Brand({ className }: { className?: string }) {
+/** The ClassLens mark: a "C" shaped as a camera lens ring, with the lens at its centre. */
+export function LogoMark({ className }: { className?: string }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, "");
   return (
-    <span className={cn("flex items-center gap-2.5 font-semibold", className)}>
-      <span aria-hidden className="grid h-7 w-7 place-items-center rounded-md bg-primary text-primary-foreground"><ScanFace className="h-[18px] w-[18px]" strokeWidth={2.25} /></span>
-      ClassLens
+    <svg viewBox="0 0 512 512" aria-hidden className={cn("h-8 w-8 shrink-0 drop-shadow-sm", className)}>
+      <defs>
+        <linearGradient id={`${id}g`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#16A374" /><stop offset="1" stopColor="#064E3B" />
+        </linearGradient>
+        <radialGradient id={`${id}s`} cx="0.2" cy="0.1" r="0.9">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.2" /><stop offset="0.55" stopColor="#fff" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="512" height="512" rx="116" fill={`url(#${id}g)`} />
+      <rect width="512" height="512" rx="116" fill={`url(#${id}s)`} />
+      <path d="M 358.55 348.34 A 138 138 0 1 1 358.55 163.66" fill="none" stroke="#fff" strokeWidth="56" strokeLinecap="round" />
+      <circle cx="256" cy="256" r="62" fill="#fff" />
+      <circle cx="256" cy="256" r="34" fill="#065F46" />
+      <circle cx="244" cy="244" r="10" fill="#fff" opacity="0.9" />
+      <circle cx="394" cy="256" r="22" fill="#A7F3D0" />
+    </svg>
+  );
+}
+
+/** Logo + wordmark. `tone="light"` for use on the dark brand panel. */
+export function Brand({ className, tone = "default", size = "md" }: { className?: string; tone?: "default" | "light"; size?: "md" | "lg" }) {
+  return (
+    <span className={cn("flex items-center gap-2.5", className)}>
+      <LogoMark className={cn(size === "lg" ? "h-11 w-11" : "h-8 w-8", tone === "light" && "rounded-[23%] ring-1 ring-white/30")} />
+      <span className={cn("font-semibold tracking-tight", size === "lg" ? "text-2xl" : "text-[17px]", tone === "light" ? "text-white" : "text-foreground")}>
+        Class<span className={tone === "light" ? "text-emerald-200" : "text-primary"}>Lens</span>
+      </span>
     </span>
   );
 }

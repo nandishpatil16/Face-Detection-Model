@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { FileSpreadsheet, Loader2, MessageSquare, ScanFace, ShieldCheck } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,21 +72,39 @@ function AuthPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="hidden flex-col justify-between border-r bg-card p-10 lg:flex">
-        <Brand />
-        <div className="max-w-md">
-          <h2 className="text-2xl font-semibold">Attendance for the whole class from one photo.</h2>
-          <ul className="mt-6 space-y-3 text-sm text-muted-foreground">
-            <li>— Faces are matched to enrolled students; you confirm every result.</li>
-            <li>— Students without consent are always marked by hand.</li>
-            <li>— Daily, weekly and monthly reports with Excel export.</li>
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-600 via-emerald-700 to-emerald-950 p-12 text-white lg:flex">
+        {/* soft lens rings in the background */}
+        <div aria-hidden className="pointer-events-none absolute -right-40 -top-40 h-[34rem] w-[34rem] rounded-full border-[56px] border-white/[0.06]" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-48 -left-24 h-[28rem] w-[28rem] rounded-full border-[40px] border-white/[0.05]" />
+        <Brand tone="light" size="lg" className="relative" />
+        <div className="relative max-w-md">
+          <h2 className="text-3xl font-semibold leading-tight tracking-tight">Attendance for the whole class from one photo.</h2>
+          <p className="mt-3 text-emerald-100/90">Take one picture of the room. ClassLens finds every face — even the back rows — and marks attendance in seconds.</p>
+          <ul className="mt-8 space-y-4 text-sm">
+            {[
+              [ScanFace, "Recognises 70+ students in one photo, near or far"],
+              [ShieldCheck, "You confirm every result; consent is always respected"],
+              [FileSpreadsheet, "Daily, weekly and monthly reports with Excel and PDF"],
+              [MessageSquare, "Automatic SMS to parents of absent students"],
+            ].map(([Icon, text]) => {
+              const I = Icon as typeof ScanFace;
+              return (
+                <li key={text as string} className="flex items-center gap-3">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/10 ring-1 ring-white/15"><I className="h-[18px] w-[18px]" /></span>
+                  <span className="text-emerald-50">{text as string}</span>
+                </li>
+              );
+            })}
           </ul>
         </div>
-        <Link to="/privacy" className="text-xs text-muted-foreground hover:text-foreground">Privacy & data retention</Link>
+        <div className="relative flex items-center justify-between text-xs text-emerald-100/70">
+          <span>© {new Date().getFullYear()} ClassLens</span>
+          <Link to="/privacy" className="hover:text-white">Privacy & data retention</Link>
+        </div>
       </div>
       <div className="flex items-center justify-center px-5 py-10">
         <div className="w-full max-w-sm">
-          <Brand className="mb-8 lg:hidden" />
+          <Brand size="lg" className="mb-8 lg:hidden" />
           <h1 className="text-xl font-semibold">{mode === "in" ? "Sign in" : "Create staff account"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {mode === "in" ? "Use your college account." : "The first account becomes the administrator."}
