@@ -55,7 +55,7 @@ export function loadEngine(onProgress?: Progress): Promise<unknown> {
 }
 
 /** Detects and embeds every face in a classroom photo. */
-export function detectFaces(src: Blob, minConfidence = 0.4, onProgress?: Progress): Promise<DetectedFace[]> {
+export function detectFaces(src: Blob, minConfidence = 0.45, onProgress?: Progress): Promise<DetectedFace[]> {
   return call<DetectedFace[]>("detect", { blob: src, minConfidence }, onProgress);
 }
 

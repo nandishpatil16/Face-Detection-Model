@@ -5,7 +5,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { syncRoster } from "./roster";
-import { DEFAULT_THRESHOLD, LEARNED_VERSION, LEARN_RULES, MODEL_VERSION, matchClass, proposeStatuses, similarity } from "./matching";
+import { DEFAULT_THRESHOLD, LEARNED_VERSION, LEARN_RULES, MODEL_VERSION, isJunkUnknown, matchClass, proposeStatuses, similarity } from "./matching";
 
 const descriptor = z.array(z.number().finite()).length(512);
 const box = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -65,7 +65,7 @@ export const deleteEmbeddings = createServerFn({ method: "POST" })
 export const matchClassFaces = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) =>
-    z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ box, descriptor, quality: z.number().min(0).max(1).optional() })).max(200) }).parse(d),
+    z.object({ sessionId: z.string().uuid(), faces: z.array(z.object({ box, descriptor, quality: z.number().min(0).max(1).optional(), score: z.number().min(0).max(1).optional() })).max(200) }).parse(d),
   )
   .handler(async ({ data, context }) => {
     // Independent lookups run together instead of one after another.
@@ -86,7 +86,10 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     }
 
     // Whole-class assignment with quality-aware, margin-checked acceptance (see matching.ts).
-    const faces = matchClass(data.faces, gallery);
+    const all = matchClass(data.faces, gallery);
+    // Leave out boxes that are almost certainly not students (posters, pictures, textures).
+    const keep = all.map((f, i) => (isJunkUnknown(f, data.faces[i]!.score, data.faces[i]!.quality) ? -1 : i)).filter((i) => i >= 0);
+    const faces = keep.map((i) => all[i]!);
     const proposed = proposeStatuses((students ?? []).map((s) => s.id), faces);
 
     // Proposed absences stay unverified: the teacher must explicitly confirm each one
@@ -111,7 +114,7 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     const failed = (await Promise.all(writes)).filter((r) => r.error).length;
     if (failed) return { ok: false, matched: 0, message: `Could not save ${failed} recognition result(s). Please try again.` };
     const matched = faces.filter((f) => f.state === "matched").length;
-    return { ok: true, matched, enrolled: gallery.size, message: `${faces.length} faces found, ${matched} matched.` };
+    return { ok: true, matched, enrolled: gallery.size, keep, message: `${faces.length} faces found, ${matched} matched.` };
   });
 
 /**

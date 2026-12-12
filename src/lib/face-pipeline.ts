@@ -32,6 +32,8 @@ const TILE = 1280; // tile size in source pixels, run at 1:1 scale
 const TILE_OVERLAP = 192; // larger than any face the tiles are responsible for
 const REFINE_BELOW = 24; // eye distance (px) under which landmarks are refined
 const MIN_EYE = 6; // below this there is too little detail to identify anyone
+// Full-detail tiles see wall textures, posters and clothing up close; they must be more certain.
+const TILE_MIN_SCORE = 0.45;
 const EMBED_BATCH = 16;
 const PLANE = 3 * ARC_SIZE * ARC_SIZE;
 
@@ -67,9 +69,30 @@ export async function findFaces(engine: FaceEngine, img: RGBA, threshold: number
   for (let i = 0; i < tiles.length; i++) {
     onProgress?.(`Scanning for distant faces ${i + 1} of ${tiles.length}`);
     const r = tiles[i]!;
-    for (const d of await engine.detectRegion(img, r, TILE, threshold)) if (!touchesInnerEdge(d, r, W, H)) all.push(d);
+    for (const d of await engine.detectRegion(img, r, TILE, Math.max(threshold, TILE_MIN_SCORE))) if (!touchesInnerEdge(d, r, W, H)) all.push(d);
   }
-  return dedupeByCentre(nms(all, 0.4)).filter((d) => eyeDist(d) >= MIN_EYE);
+  return dedupeByCentre(nms(all, 0.4)).filter((d) => eyeDist(d) >= MIN_EYE && plausibleFace(d.kps));
+}
+
+/**
+ * Do the 5 landmarks form a real face layout? Works at any rotation (a student lying down or
+ * tilting their head): measured along the eyes→mouth axis. Rejects texture false alarms, whose
+ * landmarks come out collapsed or scrambled.
+ */
+export function plausibleFace(kps: number[]): boolean {
+  if (kps.length < 10) return true;
+  const [lx, ly, rx, ry, nx, ny, mlx, mly, mrx, mry] = kps as [number, number, number, number, number, number, number, number, number, number];
+  const ex = (lx + rx) / 2, ey = (ly + ry) / 2, mx = (mlx + mrx) / 2, my = (mly + mry) / 2;
+  const eyes = Math.hypot(rx - lx, ry - ly), axis = Math.hypot(mx - ex, my - ey), mouth = Math.hypot(mrx - mlx, mry - mly);
+  if (eyes < 1e-6 || axis < 1e-6) return false;
+  const ratio = eyes / axis;
+  if (ratio < 0.45 || ratio > 2.4) return false;
+  // nose lies between the eyes and the mouth along the face axis
+  const t = ((nx - ex) * (mx - ex) + (ny - ey) * (my - ey)) / (axis * axis);
+  if (t < 0.1 || t > 1.0) return false;
+  // mouth corners are about as far apart as the eyes
+  const m = mouth / eyes;
+  return m > 0.35 && m < 1.5;
 }
 
 /** The whole-photo pass and a tile can box the same face slightly differently; keep one. */
@@ -128,7 +151,7 @@ export function faceQuality(eye: number, score: number) {
   return Math.round(size * Math.min(1, score / 0.8) * 1000) / 1000;
 }
 
-export async function detectClassFaces(engine: FaceEngine, img: RGBA, minConfidence = 0.4, onProgress?: Progress): Promise<ClassFace[]> {
+export async function detectClassFaces(engine: FaceEngine, img: RGBA, minConfidence = 0.45, onProgress?: Progress): Promise<ClassFace[]> {
   const dets = (await findFaces(engine, img, minConfidence, onProgress)).slice(0, 200);
   const small = dets.filter((d) => eyeDist(d) < REFINE_BELOW).length;
   let k = 0;

@@ -151,14 +151,14 @@ export function assignFaces(
 //    Small, low-detail faces need a larger margin.
 // ---------------------------------------------------------------------------------------------
 
-export type ClassFaceInput = { box: Box; descriptor: number[]; quality?: number | null | undefined };
+export type ClassFaceInput = { box: Box; descriptor: number[]; quality?: number | null | undefined; score?: number | null | undefined };
 
 /** Templates learned from confirmed class photos are stored under this version tag. */
 export const LEARNED_VERSION = `${MODEL_VERSION}:class`;
 export const LEARN_RULES = { minQuality: 0.15, minRefSimilarity: 0.2, perStudent: 3 };
 
 export const MATCH_RULES = {
-  accept: 0.4, // similarity that is a confident match on its own
+  accept: 0.4, // similarity that is a confident match with a small lead
   acceptWithMargin: 0.3, // lower similarity accepted when it clearly beats every other student
   margin: 0.1, // required lead over the runner-up for acceptWithMargin
   review: 0.24, // below this a face is unknown
@@ -242,4 +242,14 @@ export function matchClass(
     const confident = s >= rules.accept ? s - other >= need * 0.5 : s >= rules.acceptWithMargin && s - other >= need;
     return { box: f.box, student_id: ids[j]!, similarity: s, state: confident ? ("matched" as const) : ("uncertain" as const) };
   });
+}
+
+/**
+ * An unidentified detection that is probably not a person in the room: a low-confidence box
+ * (poster, cartoon, texture) or a tiny, not-very-confident one (a photo on the wall). Such boxes
+ * are left out of the review screen; every identified or possible student is always kept.
+ */
+export function isJunkUnknown(f: { state: FaceState }, score: number | null | undefined, quality: number | null | undefined) {
+  if (f.state !== "unknown" || score == null) return false;
+  return score < 0.7 || ((quality ?? 1) < 0.15 && score < 0.88);
 }

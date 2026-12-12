@@ -185,7 +185,7 @@ self.onmessage = (ev: MessageEvent<{ id: number; type: "warm" | "detect" | "refe
       let result: unknown;
       if (type === "warm") { await loadEngine(); result = true; }
       else if (type === "backend") { const e = await loadEngine(); result = `${e.det.backend}/${e.rec.backend}`; }
-      else if (type === "detect") result = await detectFaces(blob!, minConfidence ?? 0.4);
+      else if (type === "detect") result = await detectFaces(blob!, minConfidence ?? 0.45);
       else result = await extractReference(blob!);
       self.postMessage({ id, result });
     } catch (e) {

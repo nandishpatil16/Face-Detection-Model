@@ -67,3 +67,30 @@ describe("dedupeByCentre", () => {
     expect(dedupeByCentre([b, a, far])).toEqual([a, far]);
   });
 });
+
+describe("plausibleFace", () => {
+  // left eye, right eye, nose, left mouth, right mouth (an upright face)
+  const upright = [40, 50, 70, 50, 55, 65, 44, 80, 66, 80];
+  it("accepts a real face layout upright and lying sideways", async () => {
+    const { plausibleFace } = await import("./face-pipeline");
+    expect(plausibleFace(upright)).toBe(true);
+    const sideways = upright.map((v, i) => (i % 2 === 0 ? upright[i + 1]! : -upright[i - 1]!)); // rotate 90°
+    expect(plausibleFace(sideways)).toBe(true);
+  });
+  it("rejects collapsed or scrambled landmarks", async () => {
+    const { plausibleFace } = await import("./face-pipeline");
+    expect(plausibleFace([40, 50, 70, 50, 55, 20, 44, 80, 66, 80])).toBe(false); // nose above the eyes
+    expect(plausibleFace([40, 50, 70, 50, 55, 65, 20, 80, 90, 80])).toBe(false); // mouth far wider than the eyes
+  });
+});
+
+describe("isJunkUnknown", () => {
+  it("hides low-confidence and tiny unidentified boxes, never identified ones", async () => {
+    const { isJunkUnknown } = await import("./matching");
+    expect(isJunkUnknown({ state: "unknown" }, 0.59, 0.7)).toBe(true); // cartoon poster
+    expect(isJunkUnknown({ state: "unknown" }, 0.82, 0.03)).toBe(true); // tiny photo on the wall
+    expect(isJunkUnknown({ state: "unknown" }, 0.9, 0.9)).toBe(false); // a real, unenrolled person
+    expect(isJunkUnknown({ state: "matched" }, 0.5, 0.05)).toBe(false);
+    expect(isJunkUnknown({ state: "uncertain" }, 0.5, 0.05)).toBe(false);
+  });
+});

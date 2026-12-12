@@ -172,8 +172,9 @@ function TakeAttendance() {
           const { detectFaces } = await import("@/lib/face-engine");
           const faces = await detectFaces(analysis ?? img.blob, undefined, setStep);
           setStep(`Matching ${faces.length} faces`);
-          const r = await match({ data: { sessionId: session.id, faces: faces.map((f) => ({ box: f.box, descriptor: f.descriptor, quality: f.quality })) } });
-          void saveSessionFaces(session.id, faces);
+          const r = await match({ data: { sessionId: session.id, faces: faces.map((f) => ({ box: f.box, descriptor: f.descriptor, quality: f.quality, score: Math.min(1, f.score) })) } });
+          // Keep, in the same order, exactly the faces the server stored (it leaves out posters etc.).
+          if (r.ok && "keep" in r && r.keep) void saveSessionFaces(session.id, r.keep.map((i) => faces[i]!));
           if (r.ok && "enrolled" in r && r.enrolled === 0) toast.warning(`${faces.length} faces found, but no student in this class has a saved face photo yet. Add a photo for each student on the Students page, then try again.`);
           else if (r.ok) toast.success(r.message);
           else toast.error(r.message);
