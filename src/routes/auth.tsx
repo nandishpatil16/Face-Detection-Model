@@ -6,7 +6,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Brand } from "@/components/PageHeader";
+import { Brand, LogoGlyph } from "@/components/Logo";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -72,10 +72,9 @@ function AuthPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
-      <div className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-br from-emerald-600 via-emerald-700 to-emerald-950 p-12 text-white lg:flex">
-        {/* soft lens rings in the background */}
-        <div aria-hidden className="pointer-events-none absolute -right-40 -top-40 h-[34rem] w-[34rem] rounded-full border-[56px] border-white/[0.06]" />
-        <div aria-hidden className="pointer-events-none absolute -bottom-48 -left-24 h-[28rem] w-[28rem] rounded-full border-[40px] border-white/[0.05]" />
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0E6650] to-[#0A4436] p-12 text-white lg:flex">
+        {/* the logo, very large and faint, running off the corner */}
+        <LogoGlyph mono className="pointer-events-none absolute -right-40 -top-36 h-[30rem] w-[30rem] text-white/[0.06]" />
         <Brand tone="light" size="lg" className="relative" />
         <div className="relative max-w-md">
           <h2 className="text-3xl font-semibold leading-tight tracking-tight">Attendance for the whole class from one photo.</h2>

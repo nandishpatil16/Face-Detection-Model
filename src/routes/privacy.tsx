@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Brand } from "@/components/Logo";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -15,8 +16,11 @@ export const Route = createFileRoute("/privacy")({
 function Privacy() {
   return (
     <main className="mx-auto max-w-3xl px-5 py-12">
-      <Link to="/" className="text-sm text-primary">← Home</Link>
-      <h1 className="mt-4 text-3xl font-semibold">Privacy, consent & retention</h1>
+      <div className="flex items-center justify-between gap-4 border-b pb-5">
+        <Link to="/" aria-label="ClassLens home"><Brand /></Link>
+        <Link to="/" className="text-sm text-primary">← Home</Link>
+      </div>
+      <h1 className="mt-8 text-3xl font-semibold">Privacy, consent & retention</h1>
       <div className="mt-6 space-y-5 text-muted-foreground [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-foreground">
         <section><h2>Purpose</h2><p>Data is used only to record class attendance. It is never public and never shared for other purposes.</p></section>
         <section><h2>Consent</h2><p>Face matching is used only for students whose (or whose guardian's) consent is recorded. Students without consent are always marked by hand by the teacher.</p></section>

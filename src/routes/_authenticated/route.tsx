@@ -7,7 +7,7 @@ import { useInstall } from "@/hooks/use-install";
 import { supabase } from "@/integrations/supabase/client";
 import { classesQuery, studentsQuery, useMe } from "@/hooks/use-session";
 import { Button } from "@/components/ui/button";
-import { Brand } from "@/components/PageHeader";
+import { Brand } from "@/components/Logo";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -120,7 +120,7 @@ function Shell() {
       {/* Thin loading bar while a page is opening */}
       <div aria-hidden className={`no-print fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-primary transition-[transform,opacity] duration-300 ${pending ? "scale-x-75 opacity-100" : "scale-x-100 opacity-0"}`} />
       <aside className="no-print fixed inset-y-0 left-0 hidden w-56 flex-col border-r bg-sidebar md:flex">
-        <div className="flex h-14 items-center border-b px-4"><Brand /></div>
+        <div className="flex h-14 items-center border-b px-4"><Link to="/dashboard" aria-label="ClassLens, go to overview"><Brand /></Link></div>
         <nav className="flex-1 space-y-6 p-3">
           {groups.map((g) => (
             <div key={g.label}>
@@ -152,7 +152,7 @@ function Shell() {
       </aside>
 
       <header className="no-print gpu-layer sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-card px-4 md:px-8">
-        <Brand className="md:hidden" />
+        <Link to="/dashboard" aria-label="ClassLens, go to overview" className="md:hidden"><Brand /></Link>
         <div className="hidden md:block" />
         <div className="flex items-center gap-2">
           <Button size="sm" asChild className="hidden sm:inline-flex"><Link to="/attendance/new"><Camera className="mr-2 h-4 w-4" />New attendance</Link></Button>
