@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classTiles, faceQuality } from "./face-pipeline";
+import { classTiles, dropNested, faceQuality, findFaces, plausibleFace, referenceEmbedding, type FaceEngine } from "./face-pipeline";
 import { hungarian, matchClass } from "./matching";
 
 describe("classTiles", () => {
@@ -88,9 +88,75 @@ describe("isJunkUnknown", () => {
   it("hides low-confidence and tiny unidentified boxes, never identified ones", async () => {
     const { isJunkUnknown } = await import("./matching");
     expect(isJunkUnknown({ state: "unknown" }, 0.59, 0.7)).toBe(true); // cartoon poster
-    expect(isJunkUnknown({ state: "unknown" }, 0.82, 0.03)).toBe(true); // tiny photo on the wall
+    expect(isJunkUnknown({ state: "unknown" }, 0.7, 0.03)).toBe(true); // tiny and unsure
+    expect(isJunkUnknown({ state: "unknown" }, 0.8, 0.05)).toBe(false); // a back-row student who was not recognised stays visible
+    expect(isJunkUnknown({ state: "unknown" }, 0.65, 0.6)).toBe(false); // a clear face turned sideways stays visible
     expect(isJunkUnknown({ state: "unknown" }, 0.9, 0.9)).toBe(false); // a real, unenrolled person
     expect(isJunkUnknown({ state: "matched" }, 0.5, 0.05)).toBe(false);
     expect(isJunkUnknown({ state: "uncertain" }, 0.5, 0.05)).toBe(false);
+  });
+});
+
+// A stand-in detector with the real model's limits: it only sees faces between 10 and 480 px of its input.
+function fakeEngine(faces: { x: number; y: number; h: number; score?: number; kps?: (f: { x: number; y: number; h: number }) => number[] }[]) {
+  const sizes: number[] = [];
+  const front = (f: { x: number; y: number; h: number }) => [f.x - f.h * 0.2, f.y - f.h * 0.12, f.x + f.h * 0.2, f.y - f.h * 0.12, f.x, f.y + f.h * 0.08, f.x - f.h * 0.16, f.y + f.h * 0.26, f.x + f.h * 0.16, f.y + f.h * 0.26];
+  const engine: FaceEngine = {
+    async detectRegion(_img, r, size, threshold) {
+      sizes.push(size);
+      const k = size / Math.max(r.w, r.h);
+      return faces.filter((f) => f.h * k >= 10 && f.h * k <= 480 && (f.score ?? 0.9) >= threshold && f.x > r.x && f.x < r.x + r.w && f.y > r.y && f.y < r.y + r.h)
+        .map((f) => ({ x1: f.x - f.h * 0.38, y1: f.y - f.h / 2, x2: f.x + f.h * 0.38, y2: f.y + f.h / 2, score: f.score ?? 0.9, kps: (f.kps ?? front)(f) }));
+    },
+    async embedBatch(input) { return new Float32Array((input.length / (3 * 112 * 112)) * 512).fill(1); },
+  };
+  return { engine, sizes };
+}
+const photo = (width: number, height: number) => ({ width, height, data: new Uint8ClampedArray(0) });
+
+describe("findFaces at every distance", () => {
+  it("finds near faces at any size, up to one that fills the photo", async () => {
+    for (const share of [0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1]) {
+      const { engine } = fakeEngine([{ x: 1500, y: 2000, h: 4000 * share }]);
+      expect(await findFaces(engine, photo(3000, 4000), 0.45), `face is ${share * 100}% of the photo`).toHaveLength(1);
+    }
+  });
+  it("finds the front row and the back row in one photo", async () => {
+    const { engine } = fakeEngine([{ x: 800, y: 2000, h: 1500 }, { x: 2200, y: 900, h: 150 }, { x: 3000, y: 500, h: 40 }, { x: 3500, y: 480, h: 28 }]);
+    expect(await findFaces(engine, photo(4096, 3072), 0.45)).toHaveLength(4);
+  });
+  it("skips the distant-face search for a close-up, which keeps it fast on a phone", async () => {
+    const near = fakeEngine([{ x: 1200, y: 1500, h: 1200 }, { x: 2900, y: 1500, h: 1200 }]);
+    await findFaces(near.engine, photo(4096, 3072), 0.45);
+    expect(near.sizes).toEqual([1280, 640, 320]);
+    const room = fakeEngine([{ x: 1200, y: 1500, h: 900 }, { x: 2900, y: 700, h: 120 }]);
+    await findFaces(room.engine, photo(4096, 3072), 0.45);
+    expect(room.sizes.length).toBeGreaterThan(3);
+  });
+  it("keeps a student who is turned sideways", async () => {
+    // Side view: both eyes nearly on top of each other.
+    const side = (f: { x: number; y: number; h: number }) => [f.x - f.h * 0.3, f.y - f.h * 0.12, f.x - f.h * 0.26, f.y - f.h * 0.12, f.x - f.h * 0.36, f.y + f.h * 0.08, f.x - f.h * 0.28, f.y + f.h * 0.26, f.x - f.h * 0.25, f.y + f.h * 0.26];
+    expect(plausibleFace(side({ x: 1500, y: 1500, h: 800 }))).toBe(false);
+    const { engine } = fakeEngine([{ x: 1500, y: 1500, h: 800, score: 0.7, kps: side }]);
+    expect(await findFaces(engine, photo(4096, 3072), 0.45)).toHaveLength(1);
+  });
+});
+
+describe("dropNested", () => {
+  const box = (x: number, y: number, h: number, score: number) => ({ x1: x - h / 2, y1: y - h / 2, x2: x + h / 2, y2: y + h / 2, score, kps: [] as number[] });
+  it("drops a false alarm on part of a near face", () => {
+    const face = box(500, 500, 600, 0.75);
+    expect(dropNested([face, box(420, 430, 80, 0.8)])).toEqual([face]);
+  });
+  it("drops a large false box that covers several real faces", () => {
+    const faces = [box(300, 300, 80, 0.85), box(500, 320, 80, 0.8), box(420, 600, 80, 0.9)];
+    expect(dropNested([box(420, 420, 700, 0.5), ...faces])).toEqual(faces);
+  });
+});
+
+describe("referenceEmbedding", () => {
+  it("accepts an enrolment selfie where the face fills the photo", async () => {
+    const { engine } = fakeEngine([{ x: 600, y: 800, h: 1500 }]);
+    expect((await referenceEmbedding(engine, photo(1200, 1600))).ok).toBe(true);
   });
 });

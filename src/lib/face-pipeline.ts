@@ -2,9 +2,12 @@
 // descriptors. Engine-agnostic (the browser worker and the Node benchmark plug in their own
 // ONNX runtimes), so what is measured is exactly what ships.
 //
-// 1. Whole-photo pass (finds near faces at any size).
+// 1. Whole-photo passes at three zoom levels. The detector only sees faces up to ~480 px of its
+//    input, so one 1280 px pass is blind to any face taller than about a third of the photo;
+//    the 640 and 320 px passes find near faces, up to one that fills the whole frame.
 // 2. Full-detail tiles over the photo (finds distant back-row faces that a whole-photo pass
-//    shrinks below what the detector can see — "slicing aided" detection).
+//    shrinks below what the detector can see — "slicing aided" detection). Tiles only claim
+//    small faces, and are skipped when the photo is clearly a close-up.
 // 3. Landmark refinement: each small face is re-detected in an enlarged crop, so its eyes, nose
 //    and mouth are located precisely; alignment errors are the main cause of mis-identifying
 //    small faces.
@@ -28,12 +31,16 @@ export type ClassFace = {
 
 export const CLASS_MAX_SIDE = 4096; // analyse phone photos at (almost) full resolution
 const GLOBAL_SIZE = 1280;
+/** Whole-photo detector sizes: distant/middle faces, near faces, frame-filling faces. */
+export const CLASS_SCALES = [GLOBAL_SIZE, 640, 320];
+const REFERENCE_SCALES = [640, 320];
 const TILE = 1280; // tile size in source pixels, run at 1:1 scale
 const TILE_OVERLAP = 192; // larger than any face the tiles are responsible for
 const REFINE_BELOW = 24; // eye distance (px) under which landmarks are refined
 const MIN_EYE = 6; // below this there is too little detail to identify anyone
 // Full-detail tiles see wall textures, posters and clothing up close; they must be more certain.
 const TILE_MIN_SCORE = 0.45;
+const PLAUSIBLE_BELOW = 0.55; // detections under this score must also have a face-like landmark layout
 const EMBED_BATCH = 16;
 const PLANE = 3 * ARC_SIZE * ARC_SIZE;
 
@@ -60,24 +67,61 @@ function touchesInnerEdge(d: Detection, r: Region, W: number, H: number) {
     || (d.x2 >= r.x + r.w - m && r.x + r.w < W) || (d.y2 >= r.y + r.h - m && r.y + r.h < H);
 }
 
+const longSide = (d: Detection) => Math.max(d.x2 - d.x1, d.y2 - d.y1);
+
+/** Runs the detector on the whole photo at several sizes and merges the results. */
+async function wholePhoto(engine: FaceEngine, img: RGBA, sizes: number[], threshold: number): Promise<Detection[]> {
+  const r = { x: 0, y: 0, w: img.width, h: img.height };
+  const all: Detection[] = [];
+  for (const size of sizes) all.push(...(await engine.detectRegion(img, r, size, threshold)));
+  return dropNested(dedupeByCentre(nms(all, 0.4)));
+}
+
+/**
+ * A photo of a few near people: every face is large, so there are no distant rows to search.
+ * In a real classroom the middle rows are always visible as smaller faces, which turns tiles on.
+ */
+export function isCloseUp(faces: Detection[], W: number, H: number) {
+  const min = Math.max(W, H) / 16;
+  return faces.length > 0 && faces.length <= 12 && faces.every((d) => longSide(d) >= min);
+}
+
+/**
+ * Resolves a small box lying inside a much larger one. Normally the small one is a false alarm on
+ * part of a near face (an eye, a shirt print) and is dropped; but a "face" that contains several
+ * confident faces is itself the false alarm.
+ */
+export function dropNested(dets: Detection[]): Detection[] {
+  const inside = (s: Detection, b: Detection) => {
+    const cx = (s.x1 + s.x2) / 2, cy = (s.y1 + s.y2) / 2;
+    return s !== b && longSide(s) < longSide(b) * 0.6 && cx > b.x1 && cx < b.x2 && cy > b.y1 && cy < b.y2;
+  };
+  const real = dets.filter((b) => {
+    const within = dets.filter((s) => inside(s, b) && s.score >= 0.6);
+    return within.length < 2 && !within.some((s) => s.score > b.score + 0.15);
+  });
+  return real.filter((s) => !real.some((b) => inside(s, b)));
+}
+
 export async function findFaces(engine: FaceEngine, img: RGBA, threshold: number, onProgress?: Progress): Promise<Detection[]> {
   const W = img.width, H = img.height;
-  const all: Detection[] = [];
   onProgress?.("Finding faces");
-  all.push(...(await engine.detectRegion(img, { x: 0, y: 0, w: W, h: H }, GLOBAL_SIZE, threshold)));
-  const tiles = classTiles(W, H);
+  const whole = await wholePhoto(engine, img, CLASS_SCALES, threshold);
+  const all = [...whole];
+  const tiles = isCloseUp(whole, W, H) ? [] : classTiles(W, H);
   for (let i = 0; i < tiles.length; i++) {
     onProgress?.(`Scanning for distant faces ${i + 1} of ${tiles.length}`);
     const r = tiles[i]!;
-    for (const d of await engine.detectRegion(img, r, TILE, Math.max(threshold, TILE_MIN_SCORE))) if (!touchesInnerEdge(d, r, W, H)) all.push(d);
+    for (const d of await engine.detectRegion(img, r, TILE, Math.max(threshold, TILE_MIN_SCORE))) if (longSide(d) <= TILE_OVERLAP && !touchesInnerEdge(d, r, W, H)) all.push(d);
   }
-  return dedupeByCentre(nms(all, 0.4)).filter((d) => eyeDist(d) >= MIN_EYE && plausibleFace(d.kps));
+  return dropNested(dedupeByCentre(nms(all, 0.4))).filter((d) => eyeDist(d) >= MIN_EYE && (d.score >= PLAUSIBLE_BELOW || plausibleFace(d.kps)));
 }
 
 /**
  * Do the 5 landmarks form a real face layout? Works at any rotation (a student lying down or
  * tilting their head): measured along the eyes→mouth axis. Rejects texture false alarms, whose
- * landmarks come out collapsed or scrambled.
+ * landmarks come out collapsed or scrambled. A head turned sideways also has its eyes close
+ * together, so this only decides for low-confidence detections (see PLAUSIBLE_BELOW).
  */
 export function plausibleFace(kps: number[]): boolean {
   if (kps.length < 10) return true;
@@ -170,7 +214,7 @@ export async function detectClassFaces(engine: FaceEngine, img: RGBA, minConfide
 
 /** Validates a reference photo (exactly one clear, front-facing face) and embeds it. */
 export async function referenceEmbedding(engine: FaceEngine, img: RGBA): Promise<{ ok: true; descriptor: number[] } | { ok: false; reason: string }> {
-  const dets = nms(await engine.detectRegion(img, { x: 0, y: 0, w: img.width, h: img.height }, 640, 0.5), 0.4);
+  const dets = await wholePhoto(engine, img, REFERENCE_SCALES, 0.5);
   if (dets.length === 0) return { ok: false, reason: "No face found. Use a clear, front-facing photo." };
   dets.sort((a, b) => (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1));
   const main = dets[0]!;

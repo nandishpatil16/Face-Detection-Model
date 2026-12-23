@@ -246,10 +246,11 @@ export function matchClass(
 
 /**
  * An unidentified detection that is probably not a person in the room: a low-confidence box
- * (poster, cartoon, texture) or a tiny, not-very-confident one (a photo on the wall). Such boxes
- * are left out of the review screen; every identified or possible student is always kept.
+ * (poster, cartoon, texture) or a tiny, not-very-confident one. Such boxes are left out of the
+ * review screen; every identified or possible student is always kept. Deliberately lenient:
+ * hiding a real student looks like the app missed them, which is worse than one extra box.
  */
 export function isJunkUnknown(f: { state: FaceState }, score: number | null | undefined, quality: number | null | undefined) {
   if (f.state !== "unknown" || score == null) return false;
-  return score < 0.7 || ((quality ?? 1) < 0.15 && score < 0.88);
+  return score < 0.6 || ((quality ?? 1) < 0.15 && score < 0.75);
 }
