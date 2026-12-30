@@ -11,6 +11,7 @@
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import ortMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
 import { decodeScrfd, detectorInputFromSquare, type RGBA } from "./face-core";
+import { DownloadError, downloadModel, downloadWhole, type PartStore } from "./model-download";
 import { CLASS_MAX_SIDE, detectClassFaces, referenceEmbedding, type FaceEngine } from "./face-pipeline";
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -37,33 +38,26 @@ let safe = false;
 let progressId = 0;
 const progress = (msg: string) => self.postMessage({ id: progressId, progress: msg });
 
-async function fetchModel(file: ModelFile): Promise<Uint8Array> {
-  let cache: Cache | null = null;
-  try { cache = await caches.open(CACHE); } catch { /* no Cache API */ }
-  const hit = await cache?.match(file.url);
-  if (hit) {
-    const saved = new Uint8Array(await hit.arrayBuffer());
-    if (saved.length === file.bytes) return saved;
-    await cache?.delete(file.url); // cut short by a full disk or a closed tab
-  }
-  const failed = () => new Error(`Could not download the ${file.label} model. Check your internet connection and try again.`);
-  const res = await fetch(file.url, { cache: "no-store" }).catch(() => { throw failed(); });
-  if (!res.ok || !res.body) throw failed();
-  const reader = res.body.getReader();
-  const buf = new Uint8Array(file.bytes); // filled in place: no second copy in memory
-  let got = 0, last = 0;
-  for (;;) {
-    const { done, value } = await reader.read().catch(() => { throw failed(); });
-    if (done) break;
-    if (got + value.length > file.bytes) throw failed();
-    buf.set(value, got);
-    got += value.length;
-    if (Date.now() - last > 400) { last = Date.now(); progress(`Downloading ${file.label} ${Math.floor((got / file.bytes) * 100)}% (one-time)`); }
-  }
-  if (got !== file.bytes) throw failed();
-  try { await cache?.put(file.url, new Response(buf, { headers: { "content-type": "application/octet-stream" } })); } catch { /* storage full */ }
-  return buf;
+/** Finished pieces are kept in the browser's own storage, so a model is downloaded only once. */
+async function pieceStore(): Promise<PartStore | null> {
+  try {
+    const cache = await caches.open(CACHE);
+    return {
+      get: async (key) => (await cache.match(key))?.arrayBuffer() ?? null,
+      put: (key, data) => cache.put(key, new Response(data as BlobPart, { headers: { "content-type": "application/octet-stream" } })),
+    };
+  } catch { return null; } // storage blocked: download each time
 }
+
+async function fetchModel(file: ModelFile): Promise<Uint8Array> {
+  const store = await pieceStore();
+  // Devices that already downloaded the file in one go keep using it.
+  const whole = await store?.get(file.url).catch(() => null);
+  if (whole?.byteLength === file.bytes) return new Uint8Array(whole);
+  return downloadModel({ ...file, store, onProgress: progress });
+}
+
+const runtime = () => downloadWhole({ url: ortWasmUrl, label: "face engine", onProgress: progress });
 
 async function startEngine(): Promise<Engine> {
   const ort = (await import("onnxruntime-web/wasm")) as unknown as Ort;
@@ -74,15 +68,19 @@ async function startEngine(): Promise<Engine> {
   ort.env.wasm.numThreads = !self.crossOriginIsolated ? 1 : safe ? 2 : Math.max(1, Math.min(mobile ? 4 : 8, cores - (mobile ? 2 : 1)));
   ort.env.logLevel = "error";
   const make = async (f: ModelFile) => ort.InferenceSession.create(await fetchModel(f), { graphOptimizationLevel: "all", executionProviders: ["wasm"] });
+  ort.env.wasm.wasmBinary = await runtime(); // fetched here so that a dropped connection is retried
   const det = await make(DETECTOR);
   const rec = await make(RECOGNISER);
+  delete (ort.env.wasm as { wasmBinary?: unknown }).wasmBinary; // frees 15 MB
   for (const name of OLD_CACHES) void caches.delete(name).catch(() => {}); // frees about 190 MB
   return { ort, det, rec };
 }
 
 let engine: Promise<Engine> | null = null;
+/** The engine could not start for another reason than the download: only a new worker can try again. */
+let broken = false;
 function loadEngine(): Promise<Engine> {
-  if (!engine) engine = startEngine().catch((e) => { engine = null; throw e; });
+  if (!engine) engine = startEngine().catch((e) => { engine = null; broken = !(e instanceof DownloadError); throw e; });
   return engine;
 }
 
@@ -167,8 +165,10 @@ async function extractReference(blob: Blob) {
 
 /** Saves the models on the device without starting them (a phone keeps its memory for the camera). */
 async function prefetch() {
-  const cache = await caches.open(CACHE);
-  for (const f of [DETECTOR, RECOGNISER]) if (!(await cache.match(f.url))) await fetchModel(f);
+  if (engine) return;
+  await fetchModel(DETECTOR);
+  await fetchModel(RECOGNISER);
+  await runtime(); // stays in the browser's cache
 }
 
 type Job = { id: number; type: "warm" | "detect" | "reference" | "prefetch"; blob?: Blob; minConfidence?: number; safe?: boolean };
@@ -187,7 +187,7 @@ self.onmessage = (ev: MessageEvent<Job>) => {
       else result = await extractReference(blob!);
       self.postMessage({ id, result });
     } catch (e) {
-      self.postMessage({ id, error: e instanceof Error ? e.message : String(e) });
+      self.postMessage({ id, error: e instanceof Error ? e.message : String(e), restart: broken });
     }
   });
 };

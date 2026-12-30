@@ -210,7 +210,7 @@ function TakeAttendance() {
         } catch (e) {
           console.error(e);
           const msg = e instanceof Error ? e.message : "";
-          toast.error(`Face recognition failed${msg ? ` (${msg})` : ""}. You can mark attendance manually on the next screen.`);
+          toast.error(/connection/i.test(msg) ? "The connection is too weak to check the faces now. Your photo is kept: tap “Check the photo” when the signal is better." : `Face recognition failed${msg ? ` (${msg})` : ""}. Tap “Check the photo” to try again, or mark attendance by hand.`, { duration: 10_000 });
         }
         setStep("Saving photo");
         try { await upload; } catch (e) { toast.error(e instanceof Error ? e.message : "Photo upload failed."); }

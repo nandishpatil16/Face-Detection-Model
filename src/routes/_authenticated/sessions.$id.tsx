@@ -67,7 +67,7 @@ function Review() {
       qc.invalidateQueries();
     } catch (e) {
       console.error(e);
-      toast.error(`Face recognition failed${e instanceof Error && e.message ? ` (${e.message})` : ""}.`);
+      toast.error(e instanceof Error && /connection/i.test(e.message) ? e.message : `Face recognition failed${e instanceof Error && e.message ? ` (${e.message})` : ""}.`, { duration: 10_000 });
     } finally { setScanning(false); setScanStep(null); }
   }
   const [selectedFace, setSelectedFace] = useState<number | null>(null);
@@ -120,6 +120,8 @@ function Review() {
   const unknownFaces = faces.filter((f) => !f.student_id).length;
   // Only its own teacher (or an administrator) can change a session.
   const foreign = !confirmed && !!me && !me.isAdmin && session.teacher_id !== me.id;
+  // The face check failed while the photo was being taken (for example no signal): offer it again.
+  const notChecked = !confirmed && !foreign && !!photoUrl && !session.recognition_used;
   const nobodyKnown = !confirmed && !foreign && !!photoUrl && records.length > 0 && faces.length > 0 && unknownFaces === faces.length;
 
   // Marks change on screen instantly; the save to the server happens in the background and the
@@ -324,6 +326,13 @@ function Review() {
           <p className="font-medium">This attendance was started from another account</p>
           <p className="mt-1 text-muted-foreground">It was never saved. Continue it with your account to change marks or recognise the faces again.</p>
           <Button className="mt-3 h-10" disabled={claiming} onClick={continueDraft}>{claiming && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Continue with my account</Button>
+        </div>
+      )}
+      {notChecked && !scanning && (
+        <div role="status" className="mb-6 rounded-lg border border-warning bg-warning/10 p-4 text-sm">
+          <p className="font-medium">This photo hasn't been checked for faces yet</p>
+          <p className="mt-1 text-muted-foreground">The photo is saved. Check it now, or mark attendance by hand below.</p>
+          <Button className="mt-3 h-10" onClick={() => rescan(photoUrl!)}>Check the photo</Button>
         </div>
       )}
       {nobodyKnown && !scanning && (

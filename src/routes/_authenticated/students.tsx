@@ -43,10 +43,15 @@ function StudentsPage() {
   const [editing, setEditing] = useState<(typeof empty & { id?: string }) | null>(null);
   const [enrolling, setEnrolling] = useState<Student | null>(null);
   const [photo, setPhoto] = useState<{ descriptor: number[]; modelVersion: string } | null>(null);
-  const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; msg: string; ok: boolean } | null>(null);
+  const [photoStatus, setPhotoStatus] = useState<{ busy: boolean; msg: string; ok: boolean; retry?: File } | null>(null);
   const enrollFn = useServerFn(enrollFace);
   // On phones, free the face models' memory when leaving this page.
   useEffect(() => () => { if (window.matchMedia("(pointer: coarse)").matches) import("@/lib/face-engine").then((m) => m.disposeEngine()).catch(() => {}); }, []);
+  // Fetch the face models before the first photo is taken (saved on the device, one time only).
+  useEffect(() => {
+    const t = setTimeout(() => { import("@/lib/face-engine").then((m) => m.prefetchModels()).catch(() => {}); }, 1500);
+    return () => clearTimeout(t);
+  }, []);
   // Each photo analysis gets a number; a result arriving after the form was closed or another
   // photo was picked is thrown away, so a face can never end up on the wrong student.
   const photoJob = useRef(0);
@@ -87,7 +92,7 @@ function StudentsPage() {
       if (!ref.ok) return setPhotoStatus({ busy: false, msg: ref.reason, ok: false });
       setPhoto({ descriptor: ref.descriptor, modelVersion: MODEL_VERSION });
       setPhotoStatus({ busy: false, msg: "Face detected — will be used for recognition.", ok: true });
-    } catch (e) { console.error(e); if (live()) setPhotoStatus({ busy: false, msg: `Could not be processed on this device${e instanceof Error && e.message ? ` (${e.message})` : ""}.`, ok: false }); }
+    } catch (e) { console.error(e); if (live()) setPhotoStatus({ busy: false, msg: photoError(e), ok: false, retry: file }); }
   }
   const countsFn = useServerFn(getEmbeddingCounts);
   const delEmb = useServerFn(deleteEmbeddings);
@@ -266,6 +271,9 @@ function StudentsPage() {
                       {photoStatus.busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{photoStatus.msg}
                     </p>
                   )}
+                  {photoStatus?.retry && (
+                    <Button type="button" variant="outline" className="h-11 w-full" onClick={() => void onPhotoFile(photoStatus.retry!)}>Try again with this photo</Button>
+                  )}
                 </div>
               <label className="flex items-start gap-3 rounded-lg border p-3 sm:col-span-2">
                 <Switch checked={editing.biometric_consent} onCheckedChange={(v) => setEditing({ ...editing, biometric_consent: v })} />
@@ -284,6 +292,12 @@ function StudentsPage() {
       <EnrollDialog student={enrolling} onClose={() => { setEnrolling(null); qc.invalidateQueries({ queryKey: ["emb-counts"] }); }} />
     </>
   );
+}
+
+/** Connection and photo problems already explain what to do; anything else gets a short introduction. */
+function photoError(e: unknown): string {
+  const m = e instanceof Error ? e.message : "";
+  return /connection|photo/i.test(m) ? m : `This photo could not be processed on this device${m ? ` (${m})` : ""}. Please try again.`;
 }
 
 function EnrollDialog({ student, onClose }: { student: Student | null; onClose: () => void }) {
@@ -305,7 +319,7 @@ function EnrollDialog({ student, onClose }: { student: Student | null; onClose: 
         if (!ref.ok) { push(false, ref.reason); continue; }
         const r = await enroll({ data: { studentId: student.id, descriptor: ref.descriptor, modelVersion: MODEL_VERSION } });
         push(r.ok, r.message);
-      } catch (e) { console.error(e); push(false, `Could not be processed on this device${e instanceof Error && e.message ? ` (${e.message})` : ""}.`); }
+      } catch (e) { console.error(e); push(false, photoError(e)); }
     }
     setBusy(null);
   }

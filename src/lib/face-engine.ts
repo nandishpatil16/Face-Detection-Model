@@ -8,7 +8,7 @@ export { MODEL_VERSION };
 export type Progress = (msg: string) => void;
 export type DetectedFace = { box: Box; descriptor: number[]; score: number; quality: number };
 
-type Reply = { id: number; progress?: string; result?: unknown; error?: string };
+type Reply = { id: number; progress?: string; result?: unknown; error?: string; restart?: boolean };
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; onProgress?: Progress | undefined };
 
 /** The engine reports every step; this long without a word means it was killed or is stuck. */
@@ -55,10 +55,12 @@ function getWorker(): Worker {
     worker = new Worker(new URL("./face-worker.ts", import.meta.url), { type: "module", name: "face-engine" });
     worker.onmessage = (ev: MessageEvent<Reply>) => {
       lastWord = Date.now();
-      const { id, progress, result, error } = ev.data;
+      const { id, progress, result, error, restart } = ev.data;
+      // Jobs run one at a time, so a waiting job shows what it is waiting for (the first download).
+      if (progress !== undefined) { for (const q of pending.values()) q.onProgress?.(progress); return; }
+      if (restart) return stop(error ?? "The face engine could not start.");
       const p = pending.get(id);
       if (!p) return;
-      if (progress !== undefined) return void p.onProgress?.(progress);
       pending.delete(id);
       if (error !== undefined) p.reject(new Error(error));
       else p.resolve(result);

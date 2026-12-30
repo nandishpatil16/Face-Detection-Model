@@ -158,7 +158,10 @@ function RootComponent() {
     // exist; reload once to pick up the new version instead of failing.
     const onStale = (e: Event) => {
       const err = (e as Event & { payload?: unknown }).payload;
-      void recoverFromChunkError(err ?? "Loading chunk").then((reloading) => { if (reloading) e.preventDefault(); });
+      // Vite also reports errors thrown by code that runs right after an import (for example a face
+      // model that could not be downloaded). Reloading for those would wipe the form being filled in.
+      if (!isChunkError(err)) return;
+      void recoverFromChunkError(err).then((reloading) => { if (reloading) e.preventDefault(); });
     };
     window.addEventListener("vite:preloadError", onStale);
     return () => window.removeEventListener("vite:preloadError", onStale);
