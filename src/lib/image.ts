@@ -60,6 +60,13 @@ async function headerSize(file: Blob): Promise<{ w: number; h: number } | null> 
   return null;
 }
 
+/** True for a normal photo the face engine can open itself, without a converted copy (saves time and memory). */
+export async function canAnalyseDirectly(file: Blob, maxSide: number) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return false;
+  const size = await headerSize(file);
+  return !!size && size.w > 0 && size.h > 0 && Math.max(size.w, size.h) <= maxSide * 1.05;
+}
+
 async function decodeAny(file: Blob, maxSide: number): Promise<Decoded> {
   if (file.size === 0) throw new Error("The camera didn't return a photo. Please take it again.");
   const size = await headerSize(file);

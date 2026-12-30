@@ -2,7 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { learnFromSession, matchClassFaces } from "@/lib/recognition.functions";
-import { clearSessionFaces, loadSessionFaces } from "@/lib/pending-photo";
+import { clearSessionFaces, loadSessionFaces, saveSessionFaces } from "@/lib/pending-photo";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CheckCircle2, Printer, Download, Loader2, MoreHorizontal, ArrowLeft, Eye, EyeOff, Trash2, Share2, Copy } from "lucide-react";
@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { downloadCsv } from "@/lib/csv";
 import { syncRoster } from "@/lib/roster";
 import { confirmAction } from "@/components/ConfirmDialog";
+import { UnassignedStudents } from "@/components/UnassignedStudents";
 import type { ResolvedFace } from "@/lib/matching";
 
 export const Route = createFileRoute("/_authenticated/sessions/$id")({
@@ -48,7 +49,8 @@ function Review() {
       const blob = await (await fetch(url)).blob();
       const { detectFaces } = await import("@/lib/face-engine");
       const found = await detectFaces(blob, undefined, setScanStep);
-      const r = await match({ data: { sessionId: id, faces: found.map((f) => ({ box: f.box, descriptor: f.descriptor })) } });
+      const r = await match({ data: { sessionId: id, faces: found.map((f) => ({ box: f.box, descriptor: f.descriptor, quality: f.quality, score: Math.min(1, f.score) })) } });
+      if (r.ok && "keep" in r && r.keep) void saveSessionFaces(id, r.keep.map((i) => found[i]!));
       if (r.ok && "enrolled" in r && r.enrolled === 0) toast.warning(`${found.length} faces found, but no student in this class has a saved face photo yet.`);
       else if (r.ok) toast.success(r.message); else toast.error(r.message);
       qc.invalidateQueries();
@@ -302,6 +304,7 @@ function Review() {
           absent={records.filter((r) => r.attendance_status === "absent")} />
       )}
 
+      {!confirmed && <UnassignedStudents classId={session.class_id} className="mb-6" />}
       {scanning && <p className="mb-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{scanStep ?? "Scanning faces…"} This can take up to a minute on a phone.</p>}
       {photoUrl && (
         <section className="mb-6 overflow-hidden rounded-lg border bg-card">
@@ -363,7 +366,7 @@ function Review() {
       )}
 
       {records.length === 0 ? (
-        <EmptyState title="No students in this class" body="Add students to the class, then take attendance again." action={<Button asChild size="sm"><Link to="/students">Go to students</Link></Button>} />
+        <EmptyState title="No students in this class" body="Nobody can be recognised until students are added to this class. Add them, then open Actions → Run face recognition again." action={<Button asChild size="sm"><Link to="/students">Go to students</Link></Button>} />
       ) : (
         <section className="rounded-lg border bg-card">
           <div className="no-print flex flex-col gap-2 border-b p-3 sm:flex-row sm:items-center sm:justify-between">

@@ -11,14 +11,50 @@ export type DetectedFace = { box: Box; descriptor: number[]; score: number; qual
 type Reply = { id: number; progress?: string; result?: unknown; error?: string };
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; onProgress?: Progress | undefined };
 
+/** The engine reports every step; this long without a word means it was killed or is stuck. */
+const SILENCE_MS = 60_000;
+// Set while a photo is analysed. Still set on the next visit = the browser closed the page
+// half-way (usually out of memory), so the engine then runs in its low-memory mode.
+const RUNNING_KEY = "cl-engine-running";
+const SAFE_KEY = "cl-engine-safe";
+const SAFE_FOR_MS = 24 * 60 * 60 * 1000;
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* storage blocked */ } },
+};
+
+class EngineStopped extends Error {}
+
 let worker: Worker | null = null;
 let nextId = 1;
+let lastWord = 0;
+let watchdog: ReturnType<typeof setInterval> | null = null;
 const pending = new Map<number, Pending>();
+let safe = false;
+let started = false;
+
+function stop(reason: string) {
+  const err = new EngineStopped(reason);
+  worker?.terminate();
+  worker = null;
+  warming = null;
+  if (watchdog) clearInterval(watchdog);
+  watchdog = null;
+  const waiting = [...pending.values()];
+  pending.clear();
+  for (const p of waiting) p.reject(err);
+}
 
 function getWorker(): Worker {
+  if (!started) {
+    started = true;
+    if (store.get(RUNNING_KEY)) { store.set(RUNNING_KEY, null); store.set(SAFE_KEY, String(Date.now())); }
+    safe = Date.now() - Number(store.get(SAFE_KEY) ?? 0) < SAFE_FOR_MS;
+  }
   if (!worker) {
     worker = new Worker(new URL("./face-worker.ts", import.meta.url), { type: "module", name: "face-engine" });
     worker.onmessage = (ev: MessageEvent<Reply>) => {
+      lastWord = Date.now();
       const { id, progress, result, error } = ev.data;
       const p = pending.get(id);
       if (!p) return;
@@ -27,14 +63,11 @@ function getWorker(): Worker {
       if (error !== undefined) p.reject(new Error(error));
       else p.resolve(result);
     };
-    worker.onerror = (ev) => {
-      // A crashed worker fails every waiting job; the next call starts a fresh one.
-      const err = new Error(ev.message || "The face engine stopped unexpectedly.");
-      for (const p of pending.values()) p.reject(err);
-      pending.clear();
-      worker?.terminate();
-      worker = null;
-    };
+    // A crashed worker fails every waiting job; the next call starts a fresh one.
+    worker.onerror = (ev) => stop(ev.message || "The face engine stopped unexpectedly.");
+    watchdog = setInterval(() => {
+      if (pending.size && Date.now() - lastWord > SILENCE_MS) stop("The face engine stopped responding.");
+    }, 5000);
   }
   return worker;
 }
@@ -42,10 +75,30 @@ function getWorker(): Worker {
 function call<T>(type: string, data: { blob?: Blob; minConfidence?: number } = {}, onProgress?: Progress): Promise<T> {
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
+    const w = getWorker();
+    if (!pending.size) lastWord = Date.now();
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, onProgress });
-    getWorker().postMessage({ id, type, ...data });
+    w.postMessage({ id, type, safe, ...data });
   });
 }
+
+/** Analyses a photo; if the engine dies on the way, starts it again in low-memory mode and retries once. */
+async function analyse<T>(type: string, data: { blob: Blob; minConfidence?: number }, onProgress?: Progress): Promise<T> {
+  getWorker(); // reads the crash marker of the last visit before it is set again
+  store.set(RUNNING_KEY, "1");
+  try {
+    try { return await call<T>(type, data, onProgress); }
+    catch (e) {
+      if (!(e instanceof EngineStopped)) throw e;
+      console.warn("[face] restarting in low-memory mode:", e.message);
+      onProgress?.("Trying again with less memory");
+      safe = true;
+      return await call<T>(type, data, onProgress);
+    }
+  } finally { store.set(RUNNING_KEY, null); }
+}
+// Leaving the page on purpose is not a crash.
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => { if (started) store.set(RUNNING_KEY, null); });
 
 let warming: Promise<unknown> | null = null;
 /** Starts downloading and compiling the models in the background. Safe to call repeatedly. */
@@ -54,9 +107,14 @@ export function loadEngine(onProgress?: Progress): Promise<unknown> {
   return warming;
 }
 
+/** Saves the models on a phone ahead of time, without using memory for them yet. */
+export function prefetchModels(): Promise<unknown> {
+  return call("prefetch");
+}
+
 /** Detects and embeds every face in a classroom photo. */
 export function detectFaces(src: Blob, minConfidence = 0.45, onProgress?: Progress): Promise<DetectedFace[]> {
-  return call<DetectedFace[]>("detect", { blob: src, minConfidence }, onProgress);
+  return analyse<DetectedFace[]>("detect", { blob: src, minConfidence }, onProgress);
 }
 
 /** Validates a reference photo (exactly one clear, front-facing face) and embeds it. */
@@ -64,19 +122,12 @@ export function extractReference(
   src: Blob,
   onProgress?: Progress,
 ): Promise<{ ok: true; descriptor: number[] } | { ok: false; reason: string }> {
-  return call("reference", { blob: src }, onProgress);
+  return analyse("reference", { blob: src }, onProgress);
 }
 
-/** Frees the models' memory (hundreds of MB). Phones call this when leaving the camera pages so
- *  the browser isn't killed in the background; models reload from the device cache next time. */
+/** Frees the models' memory. Phones call this when leaving the camera pages so the browser isn't
+ *  killed in the background; models reload from the device's storage next time. */
 export function disposeEngine() {
   if (!worker || pending.size > 0) return;
-  worker.terminate();
-  worker = null;
-  warming = null;
-}
-
-/** "webgpu/webgpu", "wasm/wasm", … — which hardware the models run on. */
-export function engineBackend(): Promise<string> {
-  return call<string>("backend");
+  stop("closed");
 }

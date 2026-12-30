@@ -44,8 +44,8 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
-// Cross-origin isolation lets the face engine use multi-threaded WASM (several times faster on
-// devices without WebGPU). "credentialless" still allows cross-origin images and CDN scripts.
+// Cross-origin isolation lets the face engine use multi-threaded WASM (several times
+// faster). "credentialless" still allows cross-origin images.
 function withIsolation(response: Response): Response {
   if (response.headers.get("cross-origin-embedder-policy")) return response;
   const headers = new Headers(response.headers);

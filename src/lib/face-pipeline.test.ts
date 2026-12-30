@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classTiles, dropNested, faceQuality, findFaces, plausibleFace, referenceEmbedding, type FaceEngine } from "./face-pipeline";
+import { classTiles, dropNested, embedFaces, faceQuality, faceRegion, findFaces, plausibleFace, referenceEmbedding, type FaceEngine } from "./face-pipeline";
 import { hungarian, matchClass } from "./matching";
 
 describe("classTiles", () => {
@@ -139,6 +139,57 @@ describe("findFaces at every distance", () => {
     expect(plausibleFace(side({ x: 1500, y: 1500, h: 800 }))).toBe(false);
     const { engine } = fakeEngine([{ x: 1500, y: 1500, h: 800, score: 0.7, kps: side }]);
     expect(await findFaces(engine, photo(4096, 3072), 0.45)).toHaveLength(1);
+  });
+});
+
+describe("slow devices", () => {
+  it("covers the photo with fewer, larger tiles when the search would take too long", async () => {
+    const room = [{ x: 1200, y: 1500, h: 900 }, { x: 2900, y: 700, h: 120 }, { x: 3700, y: 400, h: 60 }];
+    const fast = fakeEngine(room), slow = fakeEngine(room);
+    const detect = slow.engine.detectRegion;
+    slow.engine.searchBudgetMs = 20;
+    slow.engine.detectRegion = async (...a) => { await new Promise((r) => setTimeout(r, 15)); return detect(...a); };
+    expect(await findFaces(fast.engine, photo(4096, 3072), 0.45)).toHaveLength(3);
+    expect(await findFaces(slow.engine, photo(4096, 3072), 0.45)).toHaveLength(3);
+    expect(slow.sizes.length).toBeLessThan(fast.sizes.length / 2);
+  });
+});
+
+describe("embedFaces", () => {
+  // A textured photo, and an "engine" whose embedding is a fingerprint of the pixels it is given.
+  const W = 640, H = 480, data = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) for (let c = 0; c < 4; c++) data[i * 4 + c] = 127 + 120 * Math.sin((i % W) * 0.11 * (c + 1) + Math.floor(i / W) * 0.07);
+  const img = { width: W, height: H, data };
+  const kps = (x: number, y: number, e: number, tilt = 0) => [-0.5, 0, 0.5, 0, 0, 0.55, -0.4, 1.1, 0.4, 1.1].map((v, i, a) => i % 2 ? y + e * (v + tilt * a[i - 1]!) : x + e * (v - tilt * a[i + 1]!));
+  let runs = 0;
+  const base: FaceEngine = {
+    async detectRegion() { return []; },
+    async embedBatch(input) {
+      runs++;
+      const n = input.length / 37632, out = new Float32Array(n * 512);
+      for (let i = 0; i < input.length; i++) out[Math.floor(i / 37632) * 512 + (((i % 37632) * 7) % 509)]! += input[i]!;
+      return out;
+    },
+  };
+  const crop: FaceEngine["crop"] = (r) => {
+    const d = new Uint8ClampedArray(r.w * r.h * 4);
+    for (let y = 0; y < r.h; y++) d.set(data.subarray(((r.y + y) * W + r.x) * 4, ((r.y + y) * W + r.x + r.w) * 4), y * r.w * 4);
+    return { width: r.w, height: r.h, data: d };
+  };
+  const list = [kps(300, 200, 40), kps(20, 30, 60), kps(600, 440, 90, 0.4), kps(320, 240, 12), kps(320, 100, 200, -0.3)];
+
+  it("gives the same result from a small crop as from the whole photo, also at the edges", async () => {
+    const whole = await embedFaces(base, img, list), cropped = await embedFaces({ ...base, crop, facesPerBatch: 2 }, img, list);
+    whole.forEach((v, i) => expect(v.reduce((s, x, j) => s + x * cropped[i]![j]!, 0), `face ${i}`).toBeGreaterThan(0.99999));
+  });
+  it("never reads outside the photo", () => {
+    for (const k of list) { const r = faceRegion(k, W, H); expect(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0 && r.x + r.w <= W && r.y + r.h <= H).toBe(true); }
+  });
+  it("still reads every face once when there is no time for the second reading", async () => {
+    runs = 0;
+    const out = await embedFaces({ ...base, facesPerBatch: 1, mirrorBudgetMs: -1 }, img, list);
+    expect(runs).toBe(list.length);
+    expect(out.every((v) => Math.abs(v.reduce((s, x) => s + x * x, 0) - 1) < 1e-5)).toBe(true);
   });
 });
 

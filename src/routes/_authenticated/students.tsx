@@ -23,6 +23,7 @@ import { prepareImage, validateImageFile } from "@/lib/image";
 import { downloadCsv } from "@/lib/csv";
 import { phoneError, tidyPhone } from "@/lib/phone";
 import { confirmAction } from "@/components/ConfirmDialog";
+import { UnassignedStudents } from "@/components/UnassignedStudents";
 
 export const Route = createFileRoute("/_authenticated/students")({
   head: () => ({ meta: [{ title: "Students — ClassLens" }] }),
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/_authenticated/students")({
 });
 
 type Student = Tables<"students">;
+const LAST_CLASS = "rc-last-class"; // the class the previous student was added to
 const empty = { student_id: "", full_name: "", roll_number: "", department: "", academic_year: "", section: "", phone: "", parent_phone: "", class_id: "", biometric_consent: false };
 
 function StudentsPage() {
@@ -51,10 +53,28 @@ function StudentsPage() {
   function resetPhoto() { photoJob.current++; setPhoto(null); setPhotoStatus(null); }
   function openEditor(v: (typeof empty & { id?: string }) | null) { resetPhoto(); setEditing(v); }
 
+  /** A new student goes to the class being viewed, else the class used last, else the only class. */
+  function defaultClass() {
+    if (classFilter !== "all") return classFilter;
+    let last = "";
+    try { last = localStorage.getItem(LAST_CLASS) ?? ""; } catch { /* storage blocked */ }
+    return classes.some((c) => c.id === last) ? last : classes.length === 1 ? classes[0]!.id : "";
+  }
+
   async function onPhotoFile(file: File | null) {
     resetPhoto();
-    const job = photoJob.current;
     if (!file) return;
+    // A face photo needs the student's consent: ask here, instead of quietly ignoring the photo.
+    if (editing && !editing.biometric_consent) {
+      const ok = await confirmAction({
+        title: "Has the student agreed to face recognition?",
+        body: "The photo is turned into a face template on this device and used only to mark attendance. The photo itself is not stored.",
+        confirmLabel: "Yes, agreed",
+      });
+      if (!ok) return setPhotoStatus({ busy: false, msg: "Photo not used: consent is needed for face recognition.", ok: false });
+      setEditing((v) => v && ({ ...v, biometric_consent: true }));
+    }
+    const job = photoJob.current;
     const err = validateImageFile(file);
     if (err) return setPhotoStatus({ busy: false, msg: err, ok: false });
     const live = () => job === photoJob.current;
@@ -106,6 +126,7 @@ function StudentsPage() {
       consent_recorded_at: rest.biometric_consent ? new Date().toISOString() : null,
     };
     if (!payload.full_name) return void toast.error("Enter the student's name.");
+    if (!payload.class_id) return void toast.error(classes.length ? "Choose the class. Without a class this student can't be recognised in a class photo." : "Create a class first (Classes page), then add the student to it.");
     const badPhone = phoneError(payload.phone) ? "Student mobile" : phoneError(payload.parent_phone) ? "Parent mobile" : null;
     if (badPhone) return void toast.error(`${badPhone}: enter a 10-digit mobile number.`);
     const prev = id ? students.find((s) => s.id === id) : null;
@@ -124,20 +145,25 @@ function StudentsPage() {
     if (error) return void toast.error(error.code === "23505" ? "A student with this USN already exists." : error.message);
     const newId = id ?? (inserted as { id: string } | null)?.id;
     if (newId && photo && payload.biometric_consent) {
-      const r = await enrollFn({ data: { studentId: newId, descriptor: photo.descriptor, modelVersion: photo.modelVersion } });
+      const r = await enrollFn({ data: { studentId: newId, descriptor: photo.descriptor, modelVersion: photo.modelVersion } })
+        .catch(() => ({ ok: false as const, message: "the connection was lost. Open Edit details and add the photo again." }));
       if (!r.ok) toast.warning(`Saved, but face photo was not enrolled: ${r.message}`);
-      else toast.success("Face photo enrolled.");
+      else if ("sameFaceAs" in r && r.sameFaceAs) toast.warning(`This face is almost the same as ${r.sameFaceAs}. If it is the same person, delete one of the two, or neither can be marked automatically.`, { duration: 12_000 });
+      else toast.success("Face photo saved. This student will now be recognised.");
     } else if (!id && payload.biometric_consent && photoStatus && !photoStatus.ok) {
       toast.warning(`Saved without a face photo: ${photoStatus.msg} Add one via "Add reference photos".`);
-    } else if (!id && photo && !payload.biometric_consent) {
+    } else if (photo && !payload.biometric_consent) {
       toast.warning("Photo ignored — consent is off.");
+    } else if (!id && !photo) {
+      toast.info("Saved without a face photo: mark this student by hand, or add a photo from Edit details.");
     }
+    try { localStorage.setItem(LAST_CLASS, payload.class_id); } catch { /* storage blocked */ }
     resetPhoto();
     if (id && prev?.biometric_consent && !payload.biometric_consent) {
       await delEmb({ data: { studentId: id } });
       toast.info("Consent withdrawn — face templates deleted.");
     }
-    toast.success(id ? "Student updated" : "Student enrolled");
+    toast.success(id ? "Student updated" : "Student added");
     openEditor(null);
     qc.invalidateQueries({ queryKey: ["students"] });
     qc.invalidateQueries({ queryKey: ["emb-counts"] });
@@ -157,8 +183,9 @@ function StudentsPage() {
             ["USN", "Name", "Roll", "Class", "Department", "Year", "Section", "Student mobile", "Parent mobile", "Consent"],
             ...filtered.map((s) => [s.student_id, s.full_name, s.roll_number, s.class_id ? classLabel(classMap[s.class_id] ?? { class_name: "", section: "" }) : "", s.department, s.academic_year, s.section, s.phone, s.parent_phone, s.biometric_consent ? "Yes" : "No"]),
           ])}><Download className="mr-2 h-4 w-4" />Export</Button>
-          <Button onClick={() => openEditor({ ...empty, class_id: classFilter !== "all" ? classFilter : "" })}><Plus className="mr-2 h-4 w-4" />Add student</Button>
+          <Button onClick={() => openEditor({ ...empty, class_id: defaultClass() })}><Plus className="mr-2 h-4 w-4" />Add student</Button>
         </>} />
+      <UnassignedStudents className="mb-4" />
       <div className="mb-4 flex flex-col gap-2 sm:flex-row">
         <Input placeholder="Search name, USN or roll…" value={q} onChange={(e) => setQ(e.target.value)} className="sm:max-w-xs" />
         <Select value={classFilter} onValueChange={setClassFilter}>
@@ -182,9 +209,10 @@ function StudentsPage() {
               {filtered.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell>{s.roll_number || "—"}</TableCell>
-                  <TableCell><p className="font-medium leading-tight">{s.full_name}</p><p className="text-xs text-muted-foreground sm:hidden">{s.student_id}</p></TableCell>
+                  <TableCell><p className="font-medium leading-tight">{s.full_name}</p><p className="text-xs text-muted-foreground sm:hidden">{s.student_id}</p>
+                    <p className={`text-xs md:hidden ${s.class_id ? "text-muted-foreground" : "font-medium text-destructive"}`}>{s.class_id && classMap[s.class_id] ? classLabel(classMap[s.class_id]) : "No class"}</p></TableCell>
                   <TableCell className="hidden whitespace-nowrap sm:table-cell">{s.student_id}</TableCell>
-                  <TableCell className="hidden md:table-cell">{s.class_id && classMap[s.class_id] ? classLabel(classMap[s.class_id]) : "—"}</TableCell>
+                  <TableCell className="hidden md:table-cell">{s.class_id && classMap[s.class_id] ? classLabel(classMap[s.class_id]) : <span className="font-medium text-destructive">No class</span>}</TableCell>
                   <TableCell>
                     {!s.biometric_consent ? <Badge variant="outline" className="whitespace-nowrap">Manual only</Badge>
                       : counts[s.id] ? <Badge className="whitespace-nowrap bg-success text-success-foreground">{counts[s.id]} photo{counts[s.id] > 1 ? "s" : ""}</Badge>
@@ -212,6 +240,13 @@ function StudentsPage() {
           <DialogHeader><DialogTitle>{editing?.id ? "Edit student" : "Add student"}</DialogTitle></DialogHeader>
           {editing && (
             <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5 sm:col-span-2"><Label>Class (required)</Label>
+                <Select value={editing.class_id} onValueChange={(v) => setEditing({ ...editing, class_id: v })}>
+                  <SelectTrigger className={editing.class_id ? undefined : "border-destructive"}><SelectValue placeholder={classes.length ? "Choose the class" : "No classes yet"} /></SelectTrigger>
+                  <SelectContent>{classes.map((c) => <SelectItem key={c.id} value={c.id}>{classLabel(c)}</SelectItem>)}</SelectContent>
+                </Select>
+                {classes.length === 0 && <p className="text-xs text-destructive">Create a class on the Classes page first.</p>}
+              </div>
               {([["full_name", "Full name", true], ["roll_number", "Roll number", false], ["department", "Department", false], ["academic_year", "Year", false], ["section", "Section", false]] as const).map(([k, l, req]) => (
                 <div key={k} className="space-y-1.5"><Label htmlFor={k}>{l}</Label>
                   <Input id={k} required={req} maxLength={150} value={editing[k]} onChange={(e) => setEditing({ ...editing, [k]: e.target.value })} /></div>
@@ -222,32 +257,21 @@ function StudentsPage() {
                     value={editing[k]} onChange={(e) => setEditing({ ...editing, [k]: e.target.value })}
                     aria-invalid={!!phoneError(editing[k])} className={phoneError(editing[k]) ? "border-destructive" : undefined} /></div>
               ))}
-              <div className="space-y-1.5 sm:col-span-2"><Label>Class</Label>
-                <Select value={editing.class_id || "none"} onValueChange={(v) => setEditing({ ...editing, class_id: v === "none" ? "" : v })}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No class</SelectItem>
-                    {classes.map((c) => <SelectItem key={c.id} value={c.id}>{classLabel(c)}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-              <label className="flex items-start gap-3 rounded-lg border p-3 sm:col-span-2">
-                <Switch checked={editing.biometric_consent} onCheckedChange={(v) => setEditing({ ...editing, biometric_consent: v })} />
-                <span className="text-sm"><strong>Face-recognition consent recorded</strong><br />
-                  <span className="text-muted-foreground">Signed consent from the student or guardian. Leave off to use manual attendance only. Turning it off deletes stored face templates.</span></span>
-              </label>
-              {!editing.id && editing.biometric_consent && (
                 <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Student photo (for recognition)</Label>
+                  <Label>{editing.id ? "Add another face photo" : "Face photo (needed for recognition)"}</Label>
                   <PhotoPicker disabled={photoStatus?.busy} onFiles={(f) => onPhotoFile(f[0] ?? null)} />
-                  <p className="text-xs text-muted-foreground">One clear, front-facing photo with only this student. It is analyzed on this device and converted to a face template — the photo itself is not stored. You can add more later via “Add reference photos”.</p>
+                  <p className="text-xs text-muted-foreground">One clear, front-facing photo with only this student. It is checked on this device; the photo itself is not stored.</p>
                   {photoStatus && (
                     <p className={`flex items-center text-sm ${photoStatus.ok ? "text-success" : photoStatus.busy ? "text-muted-foreground" : "text-destructive"}`}>
                       {photoStatus.busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{photoStatus.msg}
                     </p>
                   )}
                 </div>
-              )}
+              <label className="flex items-start gap-3 rounded-lg border p-3 sm:col-span-2">
+                <Switch checked={editing.biometric_consent} onCheckedChange={(v) => setEditing({ ...editing, biometric_consent: v })} />
+                <span className="text-sm"><strong>Face-recognition consent recorded</strong><br />
+                  <span className="text-muted-foreground">Signed consent from the student or guardian. Leave off to use manual attendance only. Turning it off deletes stored face templates.</span></span>
+              </label>
               <Button className="h-11 sm:col-span-2" disabled={!!photoStatus?.busy || saving}>
                 {photoStatus?.busy ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Analyzing photo — please wait</>
                   : saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />Saving…</> : "Save"}

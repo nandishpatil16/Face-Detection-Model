@@ -101,11 +101,13 @@ export function CameraCapture({ open, onClose, onCapture, onUnavailable, initial
         const timeout = new Promise<null>((r) => setTimeout(() => r(null), 8000));
         const shoot = async () => {
           const ic = new window.ImageCapture!(track);
-          // Ask for the sensor's largest still: more pixels per distant face.
+          // Ask for a large still (more pixels per distant face), but not the 50-200 MP some
+          // phones offer: those need more memory than the browser has, and it closes the page.
           try {
             const caps = await ic.getPhotoCapabilities?.();
             const w = caps?.imageWidth?.max, h = caps?.imageHeight?.max;
-            if (w && h) return await ic.takePhoto({ imageWidth: w, imageHeight: h });
+            const k = w && h ? Math.min(1, 4096 / Math.max(w, h)) : 0;
+            if (w && h) return await ic.takePhoto({ imageWidth: Math.round(w * k), imageHeight: Math.round(h * k) });
           } catch { /* fall through to the default size */ }
           return ic.takePhoto();
         };

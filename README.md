@@ -67,12 +67,12 @@ For schema work with Drizzle Kit, set `DATABASE_URL` to a Postgres connection st
 
 Everything runs on the teacher's device with InsightFace models through onnxruntime-web:
 
-- **Detection:** SCRFD-10G (`det_10g`, ~17 MB). It finds every face and its 5 landmarks. Large photos are also scanned in overlapping tiles so small back-row faces are found.
-- **Recognition:** ArcFace ResNet-50 (`w600k_r50`, ~174 MB, trained on WebFace600K). Each face is aligned to the ArcFace template and turned into a 512-number template. Reference photos also use a mirrored copy for a steadier template.
-- **Speed:** WebGPU when the device has it, otherwise multi-threaded WASM. The site sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` to enable the threads (see `vite.config.ts` and `src/server.ts`).
+- **Detection:** SCRFD-10G. It finds every face and its 5 landmarks. Large photos are also scanned in overlapping tiles so small back-row faces are found; slow devices use fewer, larger tiles.
+- **Recognition:** ArcFace ResNet-50 (trained on WebFace600K). Each face is aligned to the ArcFace template and turned into a 512-number template from the face and its mirrored copy.
+- **Speed:** both models are 8-bit copies of InsightFace `buffalo_l` (`public/models`, 49 MB together instead of 191 MB). They run on the processor with multi-threaded WebAssembly on every device and give templates interchangeable with the full-size models. The site sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` to enable the threads (see `vite.config.ts` and `src/server.ts`)
 - **Matching:** on the server, the whole photo is matched at once. Each student goes to their single most similar face, and a face that loses its first choice can still match its next one.
 
-Both models are downloaded from Hugging Face on first use and cached by the browser. The first scan therefore needs a good connection (~190 MB once). Later scans reuse the cache.
+The site serves both models itself. They are downloaded once (49 MB) and kept by the browser. InsightFace publishes its models for non-commercial research use.
 
 Similarity is cosine similarity. The default threshold is `0.3`: `>= 0.4` is proposed Present, `0.3–0.4` goes to Needs Review, and anything lower is unknown. In tests the same person scored 0.75–0.99 and different people about 0.0. Override it with the server variable `ARCFACE_THRESHOLD` only after testing with your own consented photos. Similarity scores are not probabilities.
 Rules:

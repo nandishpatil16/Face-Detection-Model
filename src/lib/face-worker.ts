@@ -1,101 +1,88 @@
 /// <reference lib="webworker" />
+/// <reference types="vite/client" />
 // Face engine worker: everything heavy (model download, image decoding, SCRFD-10G detection and
 // ArcFace R50 embedding) runs here, off the page's main thread, so the UI never freezes.
 // Talks to src/lib/face-engine.ts through postMessage.
+//
+// Both models are compact 8-bit copies (49 MB together, served by this site) and run on the
+// processor on every device. They give the same face templates as the full-size models (191 MB),
+// start several times faster and need far less memory, and they avoid graphics chips, which can
+// run out of memory or miscalculate on some devices and make everyone "Unknown".
+import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
+import ortMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
 import { decodeScrfd, detectorInputFromSquare, type RGBA } from "./face-core";
 import { CLASS_MAX_SIDE, detectClassFaces, referenceEmbedding, type FaceEngine } from "./face-pipeline";
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const HF = "https://huggingface.co/deepghs/insightface/resolve/main/buffalo_l";
-const DET_URL = `${HF}/det_10g.onnx`; // ~17 MB
-const REC_URL = `${HF}/w600k_r50.onnx`; // ~174 MB, cached after first use
-const ORT_VERSION = "1.31.1"; // keep in step with package.json
-const CACHE = "rollcall-models-v2";
-const REF_SIZE = 640; // detector warm-up size
+type ModelFile = { url: string; bytes: number; label: string };
+// File names must change whenever the contents do: they are cached for a year.
+const DETECTOR: ModelFile = { url: "/models/scrfd-10g-int8.onnx", bytes: 4_562_080, label: "face detection" };
+const RECOGNISER: ModelFile = { url: "/models/arcface-r50-int8.onnx", bytes: 43_970_226, label: "face recognition" };
+const CACHE = "classlens-models-v3";
+const OLD_CACHES = ["rollcall-models", "rollcall-models-v1", "rollcall-models-v2"]; // the full-size models
+/** After a crash the photo is analysed smaller, on fewer threads, to stay within the memory. */
+const SAFE_MAX_SIDE = 2560;
+/** Time allowed for the distant-face search before it switches to fewer, larger tiles. */
+const SEARCH_BUDGET_MS = 15_000;
+const SAFE_BUDGET_MS = 8_000;
 
 type Ort = typeof import("onnxruntime-web");
 type Session = import("onnxruntime-web").InferenceSession;
-type Tensor = import("onnxruntime-web").Tensor;
-type Model = { run: (feeds: Record<string, Tensor>) => Promise<Record<string, Tensor>>; inputNames: readonly string[]; outputNames: readonly string[]; backend: string };
-type Engine = { ort: Ort; det: Model; rec: Model };
+type Engine = { ort: Ort; det: Session; rec: Session };
+
+const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+let safe = false;
 
 let progressId = 0;
 const progress = (msg: string) => self.postMessage({ id: progressId, progress: msg });
 
-async function fetchModel(url: string, label: string): Promise<Uint8Array> {
+async function fetchModel(file: ModelFile): Promise<Uint8Array> {
   let cache: Cache | null = null;
   try { cache = await caches.open(CACHE); } catch { /* no Cache API */ }
-  const hit = await cache?.match(url);
-  if (hit) return new Uint8Array(await hit.arrayBuffer());
-  const res = await fetch(url);
-  if (!res.ok || !res.body) throw new Error(`Could not download the ${label} model. Check your internet connection.`);
-  const total = Number(res.headers.get("content-length")) || 0;
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let got = 0, last = -1;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    got += value.length;
-    const pct = total ? Math.floor((got / total) * 100) : -1;
-    if (pct !== last && pct % 5 === 0) { last = pct; progress(`Downloading ${label} model ${pct}% (one-time)`); }
+  const hit = await cache?.match(file.url);
+  if (hit) {
+    const saved = new Uint8Array(await hit.arrayBuffer());
+    if (saved.length === file.bytes) return saved;
+    await cache?.delete(file.url); // cut short by a full disk or a closed tab
   }
-  const buf = new Uint8Array(got);
-  let o = 0;
-  for (const c of chunks) { buf.set(c, o); o += c.length; }
-  try { await cache?.put(url, new Response(buf, { headers: { "content-type": "application/octet-stream" } })); } catch { /* storage full */ }
+  const failed = () => new Error(`Could not download the ${file.label} model. Check your internet connection and try again.`);
+  const res = await fetch(file.url, { cache: "no-store" }).catch(() => { throw failed(); });
+  if (!res.ok || !res.body) throw failed();
+  const reader = res.body.getReader();
+  const buf = new Uint8Array(file.bytes); // filled in place: no second copy in memory
+  let got = 0, last = 0;
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => { throw failed(); });
+    if (done) break;
+    if (got + value.length > file.bytes) throw failed();
+    buf.set(value, got);
+    got += value.length;
+    if (Date.now() - last > 400) { last = Date.now(); progress(`Downloading ${file.label} ${Math.floor((got / file.bytes) * 100)}% (one-time)`); }
+  }
+  if (got !== file.bytes) throw failed();
+  try { await cache?.put(file.url, new Response(buf, { headers: { "content-type": "application/octet-stream" } })); } catch { /* storage full */ }
   return buf;
 }
 
-async function createModel(ort: Ort, bytes: Uint8Array, warmShape: number[]): Promise<Model> {
-  const opts = { graphOptimizationLevel: "all" as const };
-  const wasm = () => ort.InferenceSession.create(bytes, { ...opts, executionProviders: ["wasm"] });
-  let session: Session | null = null;
-  let backend = "wasm";
-  if ("gpu" in navigator && navigator.gpu) {
-    try {
-      const s = await ort.InferenceSession.create(bytes, { ...opts, executionProviders: ["webgpu"] });
-      await s.run({ [s.inputNames[0]!]: new ort.Tensor("float32", new Float32Array(warmShape.reduce((a, b) => a * b, 1)), warmShape) });
-      session = s; backend = "webgpu";
-    } catch (e) { console.warn("[face] WebGPU not usable, using CPU", e); }
-  }
-  if (!session) session = await wasm();
-  const model: Model = {
-    inputNames: session.inputNames, outputNames: session.outputNames, backend,
-    async run(feeds) {
-      try { return await session!.run(feeds); }
-      catch (e) {
-        if (model.backend !== "webgpu") throw e;
-        console.warn("[face] WebGPU run failed, switching to CPU", e);
-        session = await wasm(); model.backend = "wasm";
-        return session.run(feeds);
-      }
-    },
-  };
-  return model;
+async function startEngine(): Promise<Engine> {
+  const ort = (await import("onnxruntime-web/wasm")) as unknown as Ort;
+  const abs = (u: string) => new URL(u, self.location.origin).href;
+  ort.env.wasm.wasmPaths = { mjs: abs(ortMjsUrl), wasm: abs(ortWasmUrl) };
+  // Leave cores free for the page itself: on phones using every core makes scrolling and taps stutter.
+  const cores = navigator.hardwareConcurrency || 2;
+  ort.env.wasm.numThreads = !self.crossOriginIsolated ? 1 : safe ? 2 : Math.max(1, Math.min(mobile ? 4 : 8, cores - (mobile ? 2 : 1)));
+  ort.env.logLevel = "error";
+  const make = async (f: ModelFile) => ort.InferenceSession.create(await fetchModel(f), { graphOptimizationLevel: "all", executionProviders: ["wasm"] });
+  const det = await make(DETECTOR);
+  const rec = await make(RECOGNISER);
+  for (const name of OLD_CACHES) void caches.delete(name).catch(() => {}); // frees about 190 MB
+  return { ort, det, rec };
 }
 
 let engine: Promise<Engine> | null = null;
 function loadEngine(): Promise<Engine> {
-  if (!engine) {
-    engine = (async () => {
-      const ort = (await import("onnxruntime-web/webgpu")) as unknown as Ort;
-      ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
-      // Leave a core free for the page itself.
-      // Leave cores free for the page itself: on phones using every core makes scrolling and taps stutter.
-      const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-      const cores = navigator.hardwareConcurrency || 2;
-      ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(mobile ? 4 : 8, cores - (mobile ? 2 : 1))) : 1;
-      ort.env.logLevel = "error";
-      const [detBytes, recBytes] = await Promise.all([fetchModel(DET_URL, "face detection"), fetchModel(REC_URL, "face recognition")]);
-      progress("Starting face engine");
-      const det = await createModel(ort, detBytes, [1, 3, REF_SIZE, REF_SIZE]);
-      const rec = await createModel(ort, recBytes, [1, 3, 112, 112]);
-      return { ort, det, rec };
-    })().catch((e) => { engine = null; throw e; });
-  }
+  if (!engine) engine = startEngine().catch((e) => { engine = null; throw e; });
   return engine;
 }
 
@@ -114,15 +101,7 @@ async function decode(blob: Blob, maxSide: number) {
   return small;
 }
 
-function pixels(bmp: ImageBitmap): RGBA {
-  const c = new OffscreenCanvas(bmp.width, bmp.height);
-  const ctx = c.getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(bmp, 0, 0);
-  const { data, width, height } = ctx.getImageData(0, 0, bmp.width, bmp.height);
-  return { data, width, height };
-}
-
-/** Adapts the ONNX models to the shared pipeline. Resizing uses the (GPU-backed) canvas. */
+/** Adapts the ONNX models to the shared pipeline. Resizing uses the canvas. */
 function pipelineEngine(e: Engine, src: ImageBitmap): FaceEngine {
   const canvases = new Map<number, OffscreenCanvasRenderingContext2D>();
   const square = (size: number) => {
@@ -135,6 +114,15 @@ function pipelineEngine(e: Engine, src: ImageBitmap): FaceEngine {
     return ctx;
   };
   return {
+    facesPerBatch: 4,
+    mirrorBudgetMs: safe ? 3_000 : 8_000,
+    searchBudgetMs: safe ? SAFE_BUDGET_MS : SEARCH_BUDGET_MS,
+    // Only the pixels around one face are read, never the whole photo (50 MB at full size).
+    crop(r) {
+      const ctx = new OffscreenCanvas(r.w, r.h).getContext("2d", { willReadFrequently: true })!;
+      ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      return ctx.getImageData(0, 0, r.w, r.h);
+    },
     async detectRegion(_img, r, size, threshold) {
       const scale = size / Math.max(r.w, r.h);
       const ctx = square(size);
@@ -158,33 +146,43 @@ function pipelineEngine(e: Engine, src: ImageBitmap): FaceEngine {
   };
 }
 
+const NO_PIXELS = new Uint8ClampedArray(0); // the pipeline reads pixels through crop()
+const sizeOf = (b: ImageBitmap): RGBA => ({ data: NO_PIXELS, width: b.width, height: b.height });
+
 async function detectFaces(blob: Blob, minConfidence: number) {
   const e = await loadEngine();
-  const bmp = await decode(blob, CLASS_MAX_SIDE);
-  try {
-    const img = pixels(bmp);
-    return await detectClassFaces(pipelineEngine(e, bmp), img, minConfidence, progress);
-  } finally { bmp.close(); }
+  progress("Reading photo");
+  const bmp = await decode(blob, safe ? SAFE_MAX_SIDE : CLASS_MAX_SIDE);
+  try { return await detectClassFaces(pipelineEngine(e, bmp), sizeOf(bmp), minConfidence, progress); }
+  finally { bmp.close(); }
 }
 
 async function extractReference(blob: Blob) {
   const e = await loadEngine();
   const bmp = await decode(blob, 1600);
   progress("Checking face");
-  try { return await referenceEmbedding(pipelineEngine(e, bmp), pixels(bmp)); }
+  try { return await referenceEmbedding(pipelineEngine(e, bmp), sizeOf(bmp)); }
   finally { bmp.close(); }
 }
 
+/** Saves the models on the device without starting them (a phone keeps its memory for the camera). */
+async function prefetch() {
+  const cache = await caches.open(CACHE);
+  for (const f of [DETECTOR, RECOGNISER]) if (!(await cache.match(f.url))) await fetchModel(f);
+}
+
+type Job = { id: number; type: "warm" | "detect" | "reference" | "prefetch"; blob?: Blob; minConfidence?: number; safe?: boolean };
 // One job at a time keeps memory low and progress messages in order.
 let queue: Promise<unknown> = Promise.resolve();
-self.onmessage = (ev: MessageEvent<{ id: number; type: "warm" | "detect" | "reference" | "backend"; blob?: Blob; minConfidence?: number }>) => {
+self.onmessage = (ev: MessageEvent<Job>) => {
   const { id, type, blob, minConfidence } = ev.data;
+  if (!engine) safe = ev.data.safe ?? safe;
   queue = queue.then(async () => {
     progressId = id;
     try {
       let result: unknown;
       if (type === "warm") { await loadEngine(); result = true; }
-      else if (type === "backend") { const e = await loadEngine(); result = `${e.det.backend}/${e.rec.backend}`; }
+      else if (type === "prefetch") { await prefetch(); result = true; }
       else if (type === "detect") result = await detectFaces(blob!, minConfidence ?? 0.45);
       else result = await extractReference(blob!);
       self.postMessage({ id, result });

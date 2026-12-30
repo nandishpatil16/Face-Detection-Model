@@ -12,13 +12,21 @@
 //    and mouth are located precisely; alignment errors are the main cause of mis-identifying
 //    small faces.
 // 4. Embedding with test-time augmentation (original + mirrored), plus a quality score.
-import { ARC_SIZE, arcfaceInput, nms, type Detection, type Region, type RGBA } from "./face-core";
+import { ARC_SIZE, arcfaceInput, nms, similarityTransform, type Detection, type Region, type RGBA } from "./face-core";
 
 export interface FaceEngine {
   /** Runs the detector on `r` (scaled to fit a size x size square) and returns full-image detections. */
   detectRegion(img: RGBA, r: Region, size: number, threshold: number): Promise<Detection[]>;
   /** Runs the recogniser on n stacked 3x112x112 inputs; returns n x 512 raw embeddings. */
   embedBatch(input: Float32Array): Promise<Float32Array>;
+  /** Reads the pixels of one area (whole numbers, inside the photo). Without it, `img.data` is used. */
+  crop?(r: Region): RGBA;
+  /** Faces embedded per run (default 16). Small batches need far less memory. */
+  facesPerBatch?: number;
+  /** Time for the mirrored second reading of the faces (step 4). */
+  mirrorBudgetMs?: number;
+  /** Time for step 2. A slow device covers the photo with fewer, larger tiles instead of keeping the teacher waiting. */
+  searchBudgetMs?: number;
 }
 
 export type ClassFace = {
@@ -36,6 +44,7 @@ export const CLASS_SCALES = [GLOBAL_SIZE, 640, 320];
 const REFERENCE_SCALES = [640, 320];
 const TILE = 1280; // tile size in source pixels, run at 1:1 scale
 const TILE_OVERLAP = 192; // larger than any face the tiles are responsible for
+const COARSE_TILES = [1792, 2304]; // for slow devices: about 1/2 and 1/3 of the work
 const REFINE_BELOW = 24; // eye distance (px) under which landmarks are refined
 const MIN_EYE = 6; // below this there is too little detail to identify anyone
 // Full-detail tiles see wall textures, posters and clothing up close; they must be more certain.
@@ -70,10 +79,14 @@ function touchesInnerEdge(d: Detection, r: Region, W: number, H: number) {
 const longSide = (d: Detection) => Math.max(d.x2 - d.x1, d.y2 - d.y1);
 
 /** Runs the detector on the whole photo at several sizes and merges the results. */
-async function wholePhoto(engine: FaceEngine, img: RGBA, sizes: number[], threshold: number): Promise<Detection[]> {
+async function wholePhoto(engine: FaceEngine, img: RGBA, sizes: number[], threshold: number, onTime?: (size: number, ms: number) => void): Promise<Detection[]> {
   const r = { x: 0, y: 0, w: img.width, h: img.height };
   const all: Detection[] = [];
-  for (const size of sizes) all.push(...(await engine.detectRegion(img, r, size, threshold)));
+  for (const size of sizes) {
+    const t = performance.now();
+    all.push(...(await engine.detectRegion(img, r, size, threshold)));
+    onTime?.(size, performance.now() - t);
+  }
   return dropNested(dedupeByCentre(nms(all, 0.4)));
 }
 
@@ -106,13 +119,20 @@ export function dropNested(dets: Detection[]): Detection[] {
 export async function findFaces(engine: FaceEngine, img: RGBA, threshold: number, onProgress?: Progress): Promise<Detection[]> {
   const W = img.width, H = img.height;
   onProgress?.("Finding faces");
-  const whole = await wholePhoto(engine, img, CLASS_SCALES, threshold);
+  let perTile = 0;
+  const whole = await wholePhoto(engine, img, CLASS_SCALES, threshold, (size, ms) => { if (size === GLOBAL_SIZE) perTile = ms; });
   const all = [...whole];
-  const tiles = isCloseUp(whole, W, H) ? [] : classTiles(W, H);
+  let overlap = TILE_OVERLAP;
+  let tiles = isCloseUp(whole, W, H) ? [] : classTiles(W, H);
+  for (const size of COARSE_TILES) {
+    if (tiles.length * perTile <= (engine.searchBudgetMs ?? Infinity) || size >= Math.max(W, H)) break;
+    overlap = Math.round((TILE_OVERLAP * size) / TILE);
+    tiles = classTiles(W, H, size, overlap);
+  }
   for (let i = 0; i < tiles.length; i++) {
     onProgress?.(`Scanning for distant faces ${i + 1} of ${tiles.length}`);
     const r = tiles[i]!;
-    for (const d of await engine.detectRegion(img, r, TILE, Math.max(threshold, TILE_MIN_SCORE))) if (longSide(d) <= TILE_OVERLAP && !touchesInnerEdge(d, r, W, H)) all.push(d);
+    for (const d of await engine.detectRegion(img, r, TILE, Math.max(threshold, TILE_MIN_SCORE))) if (longSide(d) <= overlap && !touchesInnerEdge(d, r, W, H)) all.push(d);
   }
   return dropNested(dedupeByCentre(nms(all, 0.4))).filter((d) => eyeDist(d) >= MIN_EYE && (d.score >= PLAUSIBLE_BELOW || plausibleFace(d.kps)));
 }
@@ -170,23 +190,61 @@ async function refine(engine: FaceEngine, img: RGBA, d: Detection): Promise<Dete
   return best ? { ...d, kps: best.kps, score: Math.max(d.score, best.score) } : d;
 }
 
-/** Embeds faces in batches; each face is embedded as original + mirror and the two are fused. */
-export async function embedFaces(engine: FaceEngine, img: RGBA, kpsList: number[][], onProgress?: Progress): Promise<number[][]> {
-  const out: number[][] = [];
-  for (let s = 0; s < kpsList.length; s += EMBED_BATCH) {
-    onProgress?.(`Reading faces ${Math.min(s + EMBED_BATCH, kpsList.length)} of ${kpsList.length}`);
-    const chunk = kpsList.slice(s, s + EMBED_BATCH);
-    const input = new Float32Array(chunk.length * 2 * PLANE);
-    chunk.forEach((k, i) => input.set(arcfaceInput(img, k, true), i * 2 * PLANE));
-    const raw = await engine.embedBatch(input);
-    for (let i = 0; i < chunk.length; i++) {
-      const v = new Array<number>(512).fill(0);
-      for (let j = 0; j < 512; j++) v[j] = raw[(i * 2) * 512 + j]! + raw[(i * 2 + 1) * 512 + j]!;
-      let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
-      out.push(v.map((x) => x / n));
-    }
+/** The photo area the aligned 112x112 crop of a face is taken from, with a small margin. */
+export function faceRegion(kps: number[], W: number, H: number): Region {
+  const { a, b, tx, ty } = similarityTransform(kps);
+  const det = a * a + b * b || 1;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const u of [-1, ARC_SIZE]) for (const v of [-1, ARC_SIZE]) {
+    const x = (a * (u - tx) + b * (v - ty)) / det, y = (-b * (u - tx) + a * (v - ty)) / det;
+    x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y);
   }
+  const x = Math.min(W - 1, Math.max(0, Math.floor(x1) - 2)), y = Math.min(H - 1, Math.max(0, Math.floor(y1) - 2));
+  return { x, y, w: Math.max(1, Math.min(W, Math.ceil(x2) + 3) - x), h: Math.max(1, Math.min(H, Math.ceil(y2) + 3) - y) };
+}
+
+function alignedFace(engine: FaceEngine, img: RGBA, kps: number[]) {
+  if (!engine.crop) return arcfaceInput(img, kps);
+  const r = faceRegion(kps, img.width, img.height);
+  return arcfaceInput(engine.crop(r), kps.map((v, i) => v - (i % 2 ? r.y : r.x)));
+}
+
+/** Left-right mirrored copy of an aligned 3x112x112 face. */
+function mirrored(face: Float32Array) {
+  const out = new Float32Array(face.length);
+  for (let row = 0; row < face.length; row += ARC_SIZE) for (let u = 0; u < ARC_SIZE; u++) out[row + u] = face[row + ARC_SIZE - 1 - u]!;
   return out;
+}
+
+/**
+ * Embeds faces in batches. Every face is embedded once; then the mirrored copies are embedded
+ * and fused in, smallest (hardest) faces first, for as long as the engine's time limit allows.
+ */
+export async function embedFaces(engine: FaceEngine, img: RGBA, kpsList: number[][], onProgress?: Progress): Promise<number[][]> {
+  const size = engine.facesPerBatch ?? EMBED_BATCH;
+  const faces = kpsList.map((k) => alignedFace(engine, img, k));
+  const sum = faces.map(() => new Float32Array(512));
+  const unit = (v: Float32Array) => { let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1; return Array.from(v, (x) => x / n); };
+  const add = async (which: number[], input: (i: number) => Float32Array) => {
+    const batch = new Float32Array(which.length * PLANE);
+    which.forEach((i, k) => batch.set(input(i), k * PLANE));
+    const raw = await engine.embedBatch(batch);
+    which.forEach((i, k) => { const v = sum[i]!; for (let j = 0; j < 512; j++) v[j]! += raw[k * 512 + j]!; });
+  };
+  const order = faces.map((_, i) => i);
+  for (let s = 0; s < order.length; s += size) {
+    onProgress?.(`Reading faces ${Math.min(s + size, order.length)} of ${order.length}`);
+    await add(order.slice(s, s + size), (i) => faces[i]!);
+  }
+  const eye = (i: number) => Math.hypot(kpsList[i]![2]! - kpsList[i]![0]!, kpsList[i]![3]! - kpsList[i]![1]!);
+  order.sort((a, b) => eye(a) - eye(b));
+  const started = performance.now();
+  for (let s = 0; s < order.length; s += size) {
+    if (performance.now() - started > (engine.mirrorBudgetMs ?? Infinity)) break;
+    onProgress?.(`Double-checking faces ${Math.min(s + size, order.length)} of ${order.length}`);
+    await add(order.slice(s, s + size), (i) => mirrored(faces[i]!));
+  }
+  return sum.map(unit);
 }
 
 /** Face detail on a 0..1 scale: eye distance of ~6 px is 0, ~36 px and above is 1, scaled by detector confidence. */

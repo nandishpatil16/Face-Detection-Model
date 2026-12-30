@@ -155,7 +155,9 @@ export type ClassFaceInput = { box: Box; descriptor: number[]; quality?: number 
 
 /** Templates learned from confirmed class photos are stored under this version tag. */
 export const LEARNED_VERSION = `${MODEL_VERSION}:class`;
-export const LEARN_RULES = { minQuality: 0.15, minRefSimilarity: 0.2, perStudent: 3 };
+export const LEARN_RULES = { minQuality: 0.15, minRefSimilarity: 0.2, perStudent: 3, firstRefQuality: 0.4 };
+/** Two students whose photos are at least this similar are almost certainly the same person. */
+export const SAME_FACE = 0.65;
 
 export const MATCH_RULES = {
   accept: 0.4, // similarity that is a confident match with a small lead

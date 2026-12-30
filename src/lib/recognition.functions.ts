@@ -5,7 +5,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { syncRoster } from "./roster";
-import { DEFAULT_THRESHOLD, LEARNED_VERSION, LEARN_RULES, MODEL_VERSION, isJunkUnknown, matchClass, proposeStatuses, similarity } from "./matching";
+import { DEFAULT_THRESHOLD, SAME_FACE, LEARNED_VERSION, LEARN_RULES, MODEL_VERSION, isJunkUnknown, matchClass, proposeStatuses, similarity } from "./matching";
 
 const descriptor = z.array(z.number().finite()).length(512);
 const box = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() });
@@ -28,7 +28,7 @@ export const enrollFace = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { data: student } = await context.supabase
-      .from("students").select("id, biometric_consent").eq("id", data.studentId).single();
+      .from("students").select("id, class_id, biometric_consent").eq("id", data.studentId).single();
     if (!student) return { ok: false, message: "Student not found." };
     if (!student.biometric_consent) return { ok: false, message: "Consent not recorded for this student." };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -38,7 +38,17 @@ export const enrollFace = createServerFn({ method: "POST" })
       student_id: data.studentId, embedding: data.descriptor, model_version: MODEL_VERSION,
     });
     if (error) return { ok: false, message: "Could not save face template." };
-    return { ok: true, message: "Reference face saved." };
+    // The same person saved twice makes both entries tie, so neither is marked automatically.
+    let sameFaceAs: string | null = null;
+    if (student.class_id) {
+      const { data: mates } = await context.supabase.from("students").select("id, full_name").eq("class_id", student.class_id).neq("id", student.id);
+      if (mates?.length) {
+        const { data: embs } = await supabaseAdmin.from("face_embeddings").select("student_id, embedding").in("student_id", mates.map((m) => m.id)).eq("model_version", MODEL_VERSION);
+        let best = SAME_FACE;
+        for (const e of embs ?? []) { const s = similarity(data.descriptor, e.embedding); if (s >= best) { best = s; sameFaceAs = mates.find((m) => m.id === e.student_id)?.full_name ?? null; } }
+      }
+    }
+    return { ok: true, message: sameFaceAs ? `Saved, but this face looks the same as ${sameFaceAs}.` : "Reference face saved.", sameFaceAs };
   });
 
 export const getEmbeddingCounts = createServerFn({ method: "GET" })
@@ -114,7 +124,7 @@ export const matchClassFaces = createServerFn({ method: "POST" })
     const failed = (await Promise.all(writes)).filter((r) => r.error).length;
     if (failed) return { ok: false, matched: 0, message: `Could not save ${failed} recognition result(s). Please try again.` };
     const matched = faces.filter((f) => f.state === "matched").length;
-    return { ok: true, matched, enrolled: gallery.size, keep, message: `${faces.length} faces found, ${matched} matched.` };
+    return { ok: true, matched, enrolled: gallery.size, students: students?.length ?? 0, keep, message: `${faces.length} faces found, ${matched} matched.` };
   });
 
 /**
@@ -147,8 +157,16 @@ export const learnFromSession = createServerFn({ method: "POST" })
     for (const f of candidates) {
       const mine = (embs ?? []).filter((e) => e.student_id === f.studentId);
       const refs = mine.filter((e) => e.model_version === MODEL_VERSION);
+      // No face photo yet: the match can only come from the teacher naming this face, so a clear
+      // one becomes the student's first reference and they are recognised from now on.
+      if (!refs.length) {
+        if (f.quality < LEARN_RULES.firstRefQuality) continue;
+        const { error } = await supabaseAdmin.from("face_embeddings").insert({ student_id: f.studentId, embedding: f.descriptor, model_version: MODEL_VERSION });
+        if (!error) learned++;
+        continue;
+      }
       // Safety: the face must still resemble the student's own enrolment photos.
-      if (!refs.length || Math.max(...refs.map((e) => similarity(f.descriptor, e.embedding))) < LEARN_RULES.minRefSimilarity) continue;
+      if (Math.max(...refs.map((e) => similarity(f.descriptor, e.embedding))) < LEARN_RULES.minRefSimilarity) continue;
       const { error } = await supabaseAdmin.from("face_embeddings").insert({ student_id: f.studentId, embedding: f.descriptor, model_version: LEARNED_VERSION });
       if (error) continue;
       learned++;

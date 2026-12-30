@@ -4,15 +4,18 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Camera, Check, ImageUp, Loader2, RotateCcw, ScanFace, Video, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { useClasses, classLabel , useMe } from "@/hooks/use-session";
+import { useQuery } from "@tanstack/react-query";
+import { useClasses, classLabel, studentsQuery, useMe } from "@/hooks/use-session";
+import { UnassignedStudents } from "@/components/UnassignedStudents";
+import { confirmAction } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { CameraCapture } from "@/components/CameraCapture";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { matchClassFaces } from "@/lib/recognition.functions";
-import { prepareImage, validateImageFile } from "@/lib/image";
+import { getEmbeddingCounts, matchClassFaces } from "@/lib/recognition.functions";
+import { prepareImage, validateImageFile, canAnalyseDirectly } from "@/lib/image";
 import { syncRoster } from "@/lib/roster";
 import { cn } from "@/lib/utils";
 import { clearPendingPhoto, loadPendingPhoto, savePendingPhoto, saveSessionFaces } from "@/lib/pending-photo";
@@ -43,6 +46,9 @@ function TakeAttendance() {
   const navigate = useNavigate();
   const { data: classes = [], isLoading } = useClasses();
   const match = useServerFn(matchClassFaces);
+  const countsFn = useServerFn(getEmbeddingCounts);
+  const { data: students } = useQuery(studentsQuery);
+  const { data: counts } = useQuery({ queryKey: ["emb-counts"], queryFn: () => countsFn() });
   // The form survives a page reload (e.g. the phone closing the tab in the background).
   const [classId, setClassId] = useState(() => (typeof window === "undefined" ? "" : loadForm().classId));
   const [subject, setSubject] = useState(() => (typeof window === "undefined" ? "" : loadForm().subject));
@@ -64,12 +70,12 @@ function TakeAttendance() {
   }, [me?.defaultClassId, classes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
-  // Warm up the face models in the background worker. On phones this is heavy (download +
-  // compile), so it starts only once a photo is chosen; on computers it starts right away.
+  // Warm up the face models in the background worker. Phones only download them now (once) and
+  // start them when a photo is chosen, so the camera has the memory; computers start right away.
   const warm = () => { import("@/lib/face-engine").then((m) => m.loadEngine()).catch(() => {}); };
+  const prefetch = () => { import("@/lib/face-engine").then((m) => m.prefetchModels()).catch(() => {}); };
   useEffect(() => {
-    if (isPhone()) return;
-    const t = setTimeout(warm, 800);
+    const t = setTimeout(isPhone() ? prefetch : warm, 800);
     return () => clearTimeout(t);
   }, []);
   // On phones, free the models' memory when leaving this page.
@@ -111,7 +117,7 @@ function TakeAttendance() {
     else toast.error(`${reason} Use “Choose from gallery” to pick a saved photo.`);
   }, []);
 
-  async function createSession() {
+  async function createSession(withPhoto: boolean) {
     const { data: s } = await supabase.auth.getSession();
     const userId = s.session?.user.id;
     if (!userId) throw new Error("Your sign-in expired. Please sign in again.");
@@ -126,8 +132,19 @@ function TakeAttendance() {
           toast.info(`Updating the existing draft for this class, subject and date${added ? ` (${added} new student${added > 1 ? "s" : ""} added)` : ""}.`);
           return existing;
         }
-        toast.info("Attendance for this class, subject and date is already saved — opening it.");
-        if (existing) navigate({ to: "/sessions/$id", params: { id: existing.id } });
+        // Already saved today. Opening the old result here would look like the new photo was not
+        // recognised, so the teacher decides.
+        if (existing && withPhoto && (await confirmAction({
+          title: `${subject.trim()} is already saved for this date`,
+          body: "Use the new photo and mark this attendance again? The marks saved earlier are replaced after you check and save.",
+          confirmLabel: "Use new photo",
+        }))) {
+          const { error: reopen } = await supabase.from("attendance_sessions").update({ status: "draft" }).eq("id", existing.id);
+          if (reopen) throw reopen;
+          await syncRoster(supabase, existing.id, classId);
+          return { ...existing, status: "draft" as const };
+        }
+        if (existing) { toast.info("Opening the attendance saved earlier."); navigate({ to: "/sessions/$id", params: { id: existing.id } }); }
         return null;
       }
       throw error;
@@ -136,11 +153,15 @@ function TakeAttendance() {
     return session;
   }
 
+  // Who can be recognised in the chosen class, shown before the photo is analysed.
+  const roster = classId && students ? students.filter((s) => s.class_id === classId) : null;
+  const noFace = roster && counts ? roster.filter((s) => s.biometric_consent && !counts[s.id]) : [];
   const running = useRef(false);
   async function start(withPhoto: boolean) {
     if (running.current) return; // ignore a second tap while starting
     if (!classId) return void toast.error("Choose the class first.");
     if (!subject.trim()) return void toast.error("Enter the subject first.");
+    if (roster && roster.length === 0) return void toast.error("This class has no students yet. Add students to this class first, or nobody can be recognised.");
     running.current = true;
     try {
       // Open the photo first: if it can't be read, no empty session is created.
@@ -150,12 +171,12 @@ function TakeAttendance() {
       let analysis: Blob | null = null;
       if (withPhoto && file) {
         setStep("Preparing photo");
-        const full = await prepareImage(file, 4096, 0.95);
-        analysis = full.blob;
-        img = Math.max(full.width, full.height) > 2000 ? await prepareImage(full.blob, 2000) : full;
+        // Normal photos go to the face engine as they are; only larger ones are shrunk to 4096 px.
+        analysis = (await canAnalyseDirectly(file, 4096)) ? file : (await prepareImage(file, 4096, 0.95)).blob;
+        img = await prepareImage(analysis, 2000);
       }
       setStep("Creating session");
-      const session = await createSession();
+      const session = await createSession(withPhoto && !!file);
       if (!session) return;
       if (img) {
         const path = `${session.id}.jpg`;
@@ -204,6 +225,7 @@ function TakeAttendance() {
     <>
       <PageHeader title="Take attendance" description="Choose the class, take one photo of the whole room, then review." />
 
+      <UnassignedStudents classId={classId || undefined} className="mb-5" />
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
         {/* Details first on phones, on the right on computers */}
         <aside className="space-y-4 lg:order-2">
@@ -217,6 +239,10 @@ function TakeAttendance() {
                   <SelectTrigger className="h-11 sm:h-10"><SelectValue placeholder={isLoading ? "Loading…" : "Select class"} /></SelectTrigger>
                   <SelectContent>{classes.map((c) => <SelectItem key={c.id} value={c.id}>{classLabel(c)}</SelectItem>)}</SelectContent>
                 </Select>
+                {roster && (roster.length === 0
+                  ? <p className="text-xs font-medium text-destructive">No students in this class. <Link to="/students" className="underline">Add students</Link></p>
+                  : <p className="text-xs text-muted-foreground">{roster.length} student{roster.length > 1 ? "s" : ""}{counts ? ` · ${roster.filter((s) => s.biometric_consent && counts[s.id]).length} can be recognised` : ""}</p>)}
+                {noFace.length > 0 && <p className="text-xs text-destructive">No face photo: {noFace.slice(0, 4).map((s) => s.full_name).join(", ")}{noFace.length > 4 ? ` and ${noFace.length - 4} more` : ""}. <Link to="/students" className="underline">Add photos</Link></p>}
                 {!isLoading && classes.length === 0 && <p className="text-xs text-muted-foreground">No classes yet. <Link to="/classes" className="text-primary hover:underline">Create one</Link>.</p>}
               </div>
               <div className="space-y-1.5"><Label htmlFor="subj">Subject</Label>
