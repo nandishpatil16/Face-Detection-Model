@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getEmbeddingCounts, matchClassFaces } from "@/lib/recognition.functions";
+import { attachPhoto, claimDraft } from "@/lib/session.functions";
 import { prepareImage, validateImageFile, canAnalyseDirectly } from "@/lib/image";
 import { syncRoster } from "@/lib/roster";
 import { cn } from "@/lib/utils";
@@ -47,6 +48,8 @@ function TakeAttendance() {
   const { data: classes = [], isLoading } = useClasses();
   const match = useServerFn(matchClassFaces);
   const countsFn = useServerFn(getEmbeddingCounts);
+  const claim = useServerFn(claimDraft);
+  const attach = useServerFn(attachPhoto);
   const { data: students } = useQuery(studentsQuery);
   const { data: counts } = useQuery({ queryKey: ["emb-counts"], queryFn: () => countsFn() });
   // The form survives a page reload (e.g. the phone closing the tab in the background).
@@ -127,6 +130,11 @@ function TakeAttendance() {
       if (error.code === "23505") {
         const { data: existing } = await supabase.from("attendance_sessions").select("*")
           .eq("class_id", classId).eq("subject", subject.trim()).eq("attendance_date", date).single();
+        // One session per class, subject and date: it may have been started from another account.
+        if (existing && existing.teacher_id !== userId && !me?.isAdmin) {
+          const c = existing.status === "draft" ? await claim({ data: { sessionId: existing.id } }) : null;
+          if (!c?.ok) throw new Error(`${subject.trim()} for this class and date was already saved from another account. Change the subject name or the date, or sign in with that account.`);
+        }
         if (existing && existing.status === "draft") {
           const added = await syncRoster(supabase, existing.id, classId);
           toast.info(`Updating the existing draft for this class, subject and date${added ? ` (${added} new student${added > 1 ? "s" : ""} added)` : ""}.`);
@@ -179,13 +187,13 @@ function TakeAttendance() {
       const session = await createSession(withPhoto && !!file);
       if (!session) return;
       if (img) {
-        const path = `${session.id}.jpg`;
+        const path = `${session.id}-${Date.now()}.jpg`; // a new name each time: photos can't be overwritten
         // Upload and face analysis run at the same time.
         const upload = (async () => {
-          const { error: upErr } = await supabase.storage.from("class-photos").upload(path, img.blob, { contentType: "image/jpeg", upsert: true });
+          const { error: upErr } = await supabase.storage.from("class-photos").upload(path, img.blob, { contentType: "image/jpeg" });
           if (upErr) throw new Error(`Photo upload failed: ${upErr.message}`);
-          const { error: pErr } = await supabase.from("attendance_sessions").update({ photo_path: path }).eq("id", session.id);
-          if (pErr) throw new Error(`Could not attach the photo: ${pErr.message}`);
+          const a = await attach({ data: { sessionId: session.id, path } });
+          if (!a.ok) throw new Error(`Could not attach the photo: ${a.message}`);
         })();
         upload.catch(() => {}); // reported below
         try {

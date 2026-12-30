@@ -23,6 +23,7 @@ import { downloadCsv } from "@/lib/csv";
 import { syncRoster } from "@/lib/roster";
 import { confirmAction } from "@/components/ConfirmDialog";
 import { UnassignedStudents } from "@/components/UnassignedStudents";
+import { claimDraft } from "@/lib/session.functions";
 import type { ResolvedFace } from "@/lib/matching";
 
 export const Route = createFileRoute("/_authenticated/sessions/$id")({
@@ -41,6 +42,16 @@ function Review() {
   const { data: me } = useMe();
   const match = useServerFn(matchClassFaces);
   const learn = useServerFn(learnFromSession);
+  const claim = useServerFn(claimDraft);
+  const [claiming, setClaiming] = useState(false);
+  async function continueDraft() {
+    setClaiming(true);
+    try {
+      const r = await claim({ data: { sessionId: id } });
+      if (r.ok) toast.success(r.message); else toast.error(r.message);
+      await qc.invalidateQueries({ queryKey: ["session", id] });
+    } catch { toast.error("The connection was lost. Please try again."); } finally { setClaiming(false); }
+  }
   const [scanning, setScanning] = useState(false);
   const [scanStep, setScanStep] = useState<string | null>(null);
   async function rescan(url: string) {
@@ -107,6 +118,9 @@ function Review() {
   const { session, records, photoUrl, faces } = data;
   const confirmed = session.status === "confirmed";
   const unknownFaces = faces.filter((f) => !f.student_id).length;
+  // Only its own teacher (or an administrator) can change a session.
+  const foreign = !confirmed && !!me && !me.isAdmin && session.teacher_id !== me.id;
+  const nobodyKnown = !confirmed && !foreign && !!photoUrl && records.length > 0 && faces.length > 0 && unknownFaces === faces.length;
 
   // Marks change on screen instantly; the save to the server happens in the background and the
   // mark is put back (with a message) only if that save fails.
@@ -279,7 +293,7 @@ function Review() {
             <DropdownMenuItem onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print</DropdownMenuItem>
             {!confirmed && <>
               <DropdownMenuSeparator />
-              {photoUrl && <DropdownMenuItem disabled={scanning} onClick={() => rescan(photoUrl)}>Run face recognition again</DropdownMenuItem>}
+              {photoUrl && !foreign && <DropdownMenuItem disabled={scanning} onClick={() => rescan(photoUrl)}>Run face recognition again</DropdownMenuItem>}
               <DropdownMenuItem onClick={() => bulk("present")}>Mark all remaining as present</DropdownMenuItem>
               <DropdownMenuItem onClick={() => bulk("absent")}>Mark all remaining as absent</DropdownMenuItem>
             </>}
@@ -305,6 +319,20 @@ function Review() {
       )}
 
       {!confirmed && <UnassignedStudents classId={session.class_id} className="mb-6" />}
+      {foreign && (
+        <div role="status" className="mb-6 rounded-lg border border-warning bg-warning/10 p-4 text-sm">
+          <p className="font-medium">This attendance was started from another account</p>
+          <p className="mt-1 text-muted-foreground">It was never saved. Continue it with your account to change marks or recognise the faces again.</p>
+          <Button className="mt-3 h-10" disabled={claiming} onClick={continueDraft}>{claiming && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Continue with my account</Button>
+        </div>
+      )}
+      {nobodyKnown && !scanning && (
+        <div role="status" className="mb-6 rounded-lg border border-warning bg-warning/10 p-4 text-sm">
+          <p className="font-medium">Nobody in this photo was recognised</p>
+          <p className="mt-1 text-muted-foreground">If you have just added students or their face photos, check the photo again. You can also tap a face to choose the student.</p>
+          <Button className="mt-3 h-10" onClick={() => rescan(photoUrl!)}>Check the photo again</Button>
+        </div>
+      )}
       {scanning && <p className="mb-3 flex items-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />{scanStep ?? "Scanning faces…"} This can take up to a minute on a phone.</p>}
       {photoUrl && (
         <section className="mb-6 overflow-hidden rounded-lg border bg-card">
